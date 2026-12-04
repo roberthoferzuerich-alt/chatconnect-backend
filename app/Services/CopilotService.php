@@ -360,8 +360,8 @@ class CopilotService
                     $contents[] = ['role' => 'user', 'parts' => [['text' => $currentMessage ?: 'Hallo Beifahrer!']]];
                 }
 
-                $geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$geminiModel}:generateContent?key={$geminiKey}";
-                $resp = Http::withoutVerifying()->timeout($hasAudio ? 30 : 18)->post($geminiUrl, [
+                $modelsToTry = array_values(array_unique([$geminiModel, 'gemini-3.5-flash-lite', 'gemini-3.0-flash', 'gemini-2.5-flash-lite']));
+                $payload = [
                     'system_instruction' => [
                         'parts' => [['text' => $systemPrompt]],
                     ],
@@ -370,15 +370,30 @@ class CopilotService
                         'temperature' => 0.7,
                         'maxOutputTokens' => 1000,
                     ],
-                ]);
+                ];
 
-                if ($resp->successful()) {
-                    $reply = $resp->json('candidates.0.content.parts.0.text');
-                    if (!empty(trim((string) $reply))) {
-                        return trim($reply);
+                foreach ($modelsToTry as $modelName) {
+                    $geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent?key={$geminiKey}";
+                    for ($attempt = 1; $attempt <= 2; $attempt++) {
+                        $resp = Http::withoutVerifying()->timeout($hasAudio ? 30 : 18)->post($geminiUrl, $payload);
+
+                        if ($resp->successful()) {
+                            $reply = $resp->json('candidates.0.content.parts.0.text');
+                            if (!empty(trim((string) $reply))) {
+                                return trim($reply);
+                            }
+                            break;
+                        }
+
+                        $status = $resp->status();
+                        Log::warning("Gemini API ({$modelName}, Versuch {$attempt}) HTTP {$status}: " . Str::limit($resp->body(), 400));
+
+                        if (in_array($status, [429, 500, 503], true) && $attempt < 2) {
+                            usleep(800000);
+                            continue;
+                        }
+                        break;
                     }
-                } else {
-                    Log::warning('Gemini API HTTP ' . $resp->status() . ': ' . Str::limit($resp->body(), 400));
                 }
             } catch (\Throwable $e) {
                 Log::warning('Gemini API Fehler: ' . $e->getMessage());
