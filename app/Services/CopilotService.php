@@ -9,6 +9,7 @@ use App\Events\MessageSent;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class CopilotService
@@ -250,17 +251,30 @@ class CopilotService
                 ->get()
                 ->reverse();
 
-            $replyText = self::queryAi($history, $userName, $userMessage->content ?: '');
+            $audioPath = $userMessage->audio_path ?: null;
+            $hasAudio = !empty($audioPath);
+            $rawContent = trim((string) ($userMessage->content ?? ''));
+
+            $replyText = self::queryAi($history, $userName, $rawContent, $audioPath);
 
             if (!$replyText) {
                 $replyText = "Bin da, {$userName}! Ich habe dich gehört. Wie kann ich dir am besten unter die Arme greifen?";
             }
 
-            // Antwortnachricht des Beifahrers anlegen
+            // Wenn der Nutzer eine Sprachnachricht gesendet oder ausdrücklich um Sprache gebeten hat,
+            // erzeugt der Beifahrer zusätzlich eine gesprochene Audio-Antwort.
+            $replyAudioPath = null;
+            if ($hasAudio || self::wantsVoiceReply($rawContent)) {
+                $replyAudioPath = self::generateSpeechAudio($replyText);
+            }
+
+            // Antwortnachricht des Beifahrers anlegen (Text + optionale Sprachnachricht)
             $botMessage = $conversation->messages()->create([
                 'sender_id' => $bot->id,
                 'content' => $replyText,
+                'audio_path' => $replyAudioPath,
             ]);
+            $botMessage->load(['sender', 'reactions']);
 
             $conversation->update(['last_message_id' => $botMessage->id]);
 
@@ -286,42 +300,76 @@ class CopilotService
     }
 
     /**
-     * Sendet den Kontext an die KI und holt die Antwort ab.
+     * Sendet den Kontext (inkl. optionaler Sprachnachricht) an die KI und holt die Antwort ab.
      */
-    protected static function queryAi($history, string $userName, string $currentMessage): string
+    protected static function queryAi($history, string $userName, string $currentMessage, ?string $audioPath = null): string
     {
         $profile = self::getUserProfile($userName);
         $systemPrompt = $profile['system_prompt'];
+        $hasAudio = !empty($audioPath) && Storage::disk('public')->exists($audioPath);
 
-        // 1. Google Gemini API (falls GEMINI_API_KEY hinterlegt)
-        $geminiKey = env('GEMINI_API_KEY');
+        // 1. Google Gemini API (unterstützt Text + native Sprachnachrichten!)
+        $geminiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
         if (!empty($geminiKey)) {
             try {
+                $geminiModel = config('services.gemini.model') ?: 'gemini-2.5-flash';
                 $contents = [];
-                foreach ($history as $m) {
+                $historyList = $history->values();
+                $lastIndex = $historyList->count() - 1;
+
+                foreach ($historyList as $idx => $m) {
                     $isBot = ($m->sender_id === self::getBotUser()->id);
+                    $isLatestUserMsg = (!$isBot && $idx === $lastIndex);
                     $text = trim((string) $m->content);
+                    $parts = [];
+
                     if ($text !== '') {
+                        $parts[] = ['text' => $text];
+                    } elseif (!$isLatestUserMsg && !empty($m->audio_path)) {
+                        $parts[] = ['text' => '[Sprachnachricht]'];
+                    }
+
+                    // Aktuelle Sprachnachricht direkt multimodal an Gemini anhängen
+                    if ($isLatestUserMsg && $hasAudio) {
+                        $fullAudioPath = Storage::disk('public')->path($audioPath);
+                        $audioBytes = @file_get_contents($fullAudioPath);
+                        if ($audioBytes !== false && strlen($audioBytes) > 0) {
+                            $parts[] = [
+                                'inline_data' => [
+                                    'mime_type' => self::getAudioMimeType($fullAudioPath),
+                                    'data' => base64_encode($audioBytes),
+                                ],
+                            ];
+                            if ($text === '') {
+                                $parts[] = [
+                                    'text' => 'Der Benutzer hat dir diese Sprachnachricht geschickt. Höre genau zu und antworte natürlich, herzlich und direkt auf Deutsch.',
+                                ];
+                            }
+                        }
+                    }
+
+                    if (!empty($parts)) {
                         $contents[] = [
                             'role' => $isBot ? 'model' : 'user',
-                            'parts' => [['text' => $text]]
+                            'parts' => $parts,
                         ];
                     }
                 }
+
                 if (empty($contents) || end($contents)['role'] !== 'user') {
                     $contents[] = ['role' => 'user', 'parts' => [['text' => $currentMessage ?: 'Hallo Beifahrer!']]];
                 }
 
-                $geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={$geminiKey}";
-                $resp = Http::withoutVerifying()->timeout(12)->post($geminiUrl, [
+                $geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$geminiModel}:generateContent?key={$geminiKey}";
+                $resp = Http::withoutVerifying()->timeout($hasAudio ? 30 : 18)->post($geminiUrl, [
                     'system_instruction' => [
-                        'parts' => [['text' => $systemPrompt]]
+                        'parts' => [['text' => $systemPrompt]],
                     ],
                     'contents' => $contents,
                     'generationConfig' => [
                         'temperature' => 0.7,
                         'maxOutputTokens' => 1000,
-                    ]
+                    ],
                 ]);
 
                 if ($resp->successful()) {
@@ -329,20 +377,41 @@ class CopilotService
                     if (!empty(trim((string) $reply))) {
                         return trim($reply);
                     }
+                } else {
+                    Log::warning('Gemini API HTTP ' . $resp->status() . ': ' . Str::limit($resp->body(), 400));
                 }
             } catch (\Throwable $e) {
                 Log::warning('Gemini API Fehler: ' . $e->getMessage());
             }
         }
 
-        // 2. Groq API (falls GROQ_API_KEY hinterlegt - extrem schnell & kostenlos)
-        $groqKey = env('GROQ_API_KEY');
+        // 2. Groq API (falls GROQ_API_KEY hinterlegt - inkl. Whisper-Transkription für Sprachnachrichten)
+        $groqKey = config('services.groq.key') ?: env('GROQ_API_KEY');
         if (!empty($groqKey)) {
             try {
+                $effectiveMessage = $currentMessage;
+                if ($hasAudio && $effectiveMessage === '') {
+                    $whisperModel = config('services.groq.whisper_model') ?: 'whisper-large-v3-turbo';
+                    $transcript = self::transcribeAudioWithWhisper(
+                        Storage::disk('public')->path($audioPath),
+                        'https://api.groq.com/openai/v1/audio/transcriptions',
+                        $groqKey,
+                        $whisperModel
+                    );
+                    if (!empty($transcript)) {
+                        $effectiveMessage = $transcript;
+                    }
+                }
+
                 $messages = [['role' => 'system', 'content' => $systemPrompt]];
-                foreach ($history as $m) {
+                $historyList = $history->values();
+                $lastIndex = $historyList->count() - 1;
+                foreach ($historyList as $idx => $m) {
                     $isBot = ($m->sender_id === self::getBotUser()->id);
                     $text = trim((string) $m->content);
+                    if (!$isBot && $idx === $lastIndex && $text === '' && $effectiveMessage !== '') {
+                        $text = $effectiveMessage;
+                    }
                     if ($text !== '') {
                         $messages[] = [
                             'role' => $isBot ? 'assistant' : 'user',
@@ -351,11 +420,12 @@ class CopilotService
                     }
                 }
                 if (empty($messages) || end($messages)['role'] !== 'user') {
-                    $messages[] = ['role' => 'user', 'content' => $currentMessage ?: 'Hallo Beifahrer!'];
+                    $messages[] = ['role' => 'user', 'content' => $effectiveMessage ?: 'Hallo Beifahrer!'];
                 }
 
-                $resp = Http::withoutVerifying()->withToken($groqKey)->timeout(10)->post('https://api.groq.com/openai/v1/chat/completions', [
-                    'model' => 'llama-3.3-70b-versatile',
+                $groqModel = config('services.groq.model') ?: 'llama-3.3-70b-versatile';
+                $resp = Http::withoutVerifying()->withToken($groqKey)->timeout(15)->post('https://api.groq.com/openai/v1/chat/completions', [
+                    'model' => $groqModel,
                     'messages' => $messages,
                     'temperature' => 0.7,
                 ]);
@@ -365,20 +435,40 @@ class CopilotService
                     if (!empty(trim((string) $reply))) {
                         return trim($reply);
                     }
+                } else {
+                    Log::warning('Groq API HTTP ' . $resp->status() . ': ' . Str::limit($resp->body(), 400));
                 }
             } catch (\Throwable $e) {
                 Log::warning('Groq API Fehler: ' . $e->getMessage());
             }
         }
 
-        // 3. OpenAI API (falls OPENAI_API_KEY hinterlegt)
-        $openaiKey = env('OPENAI_API_KEY');
+        // 3. OpenAI API (falls OPENAI_API_KEY hinterlegt - inkl. Whisper-Transkription)
+        $openaiKey = config('services.openai.key') ?: env('OPENAI_API_KEY');
         if (!empty($openaiKey)) {
             try {
+                $effectiveMessage = $currentMessage;
+                if ($hasAudio && $effectiveMessage === '') {
+                    $transcript = self::transcribeAudioWithWhisper(
+                        Storage::disk('public')->path($audioPath),
+                        'https://api.openai.com/v1/audio/transcriptions',
+                        $openaiKey,
+                        'whisper-1'
+                    );
+                    if (!empty($transcript)) {
+                        $effectiveMessage = $transcript;
+                    }
+                }
+
                 $messages = [['role' => 'system', 'content' => $systemPrompt]];
-                foreach ($history as $m) {
+                $historyList = $history->values();
+                $lastIndex = $historyList->count() - 1;
+                foreach ($historyList as $idx => $m) {
                     $isBot = ($m->sender_id === self::getBotUser()->id);
                     $text = trim((string) $m->content);
+                    if (!$isBot && $idx === $lastIndex && $text === '' && $effectiveMessage !== '') {
+                        $text = $effectiveMessage;
+                    }
                     if ($text !== '') {
                         $messages[] = [
                             'role' => $isBot ? 'assistant' : 'user',
@@ -387,11 +477,12 @@ class CopilotService
                     }
                 }
                 if (empty($messages) || end($messages)['role'] !== 'user') {
-                    $messages[] = ['role' => 'user', 'content' => $currentMessage ?: 'Hallo Beifahrer!'];
+                    $messages[] = ['role' => 'user', 'content' => $effectiveMessage ?: 'Hallo Beifahrer!'];
                 }
 
-                $resp = Http::withoutVerifying()->withToken($openaiKey)->timeout(12)->post('https://api.openai.com/v1/chat/completions', [
-                    'model' => 'gpt-4o-mini',
+                $openaiModel = config('services.openai.model') ?: 'gpt-4o-mini';
+                $resp = Http::withoutVerifying()->withToken($openaiKey)->timeout(18)->post('https://api.openai.com/v1/chat/completions', [
+                    'model' => $openaiModel,
                     'messages' => $messages,
                     'temperature' => 0.7,
                 ]);
@@ -401,14 +492,236 @@ class CopilotService
                     if (!empty(trim((string) $reply))) {
                         return trim($reply);
                     }
+                } else {
+                    Log::warning('OpenAI API HTTP ' . $resp->status() . ': ' . Str::limit($resp->body(), 400));
                 }
             } catch (\Throwable $e) {
                 Log::warning('OpenAI API Fehler: ' . $e->getMessage());
             }
         }
 
-        // 4. Intelligente, dynamische Antwort-Engine (maßgeschneidert auf jedes Familienmitglied)
+        // 4. Fallback ohne aktiven KI-API-Key
+        if ($hasAudio) {
+            return "Ich habe deine Sprachnachricht erhalten, {$userName}! 🎤\n\n"
+                . "Damit ich sie anhören und per Stimme antworten kann, muss auf dem Server noch ein `GEMINI_API_KEY` (oder `GROQ_API_KEY`) in der `.env` hinterlegt werden.";
+        }
+
         return self::generateSmartFallback($profile, $currentMessage);
+    }
+
+    /**
+     * Prüft, ob der Nutzer ausdrücklich eine gesprochene Antwort wünscht.
+     */
+    protected static function wantsVoiceReply(string $text): bool
+    {
+        if (trim($text) === '') {
+            return false;
+        }
+        return (bool) preg_match('/\b(sprachnachricht|sprich mit mir|lies.*vor|sag.*mir|per sprache|als audio|mit stimme)\b/iu', $text);
+    }
+
+    /**
+     * Ermittelt den passenden Audio-MIME-Type anhand der Dateiendung.
+     */
+    protected static function getAudioMimeType(string $filePath): string
+    {
+        return match (strtolower(pathinfo($filePath, PATHINFO_EXTENSION))) {
+            'm4a', 'mp4' => 'audio/mp4',
+            'mp3' => 'audio/mpeg',
+            'wav' => 'audio/wav',
+            'ogg' => 'audio/ogg',
+            'aac' => 'audio/aac',
+            'webm' => 'audio/webm',
+            '3gp' => 'audio/3gpp',
+            default => 'audio/mp4',
+        };
+    }
+
+    /**
+     * Transkribiert eine Audiodatei über einen OpenAI-kompatiblen Whisper-Endpoint (Groq / OpenAI).
+     */
+    protected static function transcribeAudioWithWhisper(string $fullPath, string $url, string $apiKey, string $model): ?string
+    {
+        try {
+            $bytes = @file_get_contents($fullPath);
+            if ($bytes === false || strlen($bytes) === 0) {
+                return null;
+            }
+
+            $resp = Http::withoutVerifying()
+                ->withToken($apiKey)
+                ->timeout(25)
+                ->attach('file', $bytes, basename($fullPath))
+                ->post($url, [
+                    'model' => $model,
+                    'language' => 'de',
+                ]);
+
+            if ($resp->successful()) {
+                $text = trim((string) $resp->json('text'));
+                return $text !== '' ? $text : null;
+            }
+
+            Log::warning('Whisper Transkription HTTP ' . $resp->status() . ': ' . Str::limit($resp->body(), 300));
+        } catch (\Throwable $e) {
+            Log::warning('Whisper Transkription Fehler: ' . $e->getMessage());
+        }
+
+        return null;
+    }
+
+    /**
+     * Erzeugt aus der Text-Antwort des Beifahrers eine Sprachnachricht im öffentlichen Storage.
+     */
+    protected static function generateSpeechAudio(string $text): ?string
+    {
+        $spokenText = self::prepareTextForSpeech($text);
+        if ($spokenText === '') {
+            return null;
+        }
+
+        // 1. Google Gemini Native TTS (nutzt denselben GEMINI_API_KEY)
+        $geminiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
+        if (!empty($geminiKey)) {
+            try {
+                $ttsModel = config('services.gemini.tts_model') ?: 'gemini-2.5-flash-preview-tts';
+                $ttsVoice = config('services.gemini.tts_voice') ?: 'Puck';
+                $ttsUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$ttsModel}:generateContent?key={$geminiKey}";
+
+                $resp = Http::withoutVerifying()->timeout(25)->post($ttsUrl, [
+                    'contents' => [
+                        [
+                            'parts' => [
+                                ['text' => "Lies den folgenden deutschen Text natürlich, warm und freundlich vor:\n\n{$spokenText}"],
+                            ],
+                        ],
+                    ],
+                    'generationConfig' => [
+                        'responseModalities' => ['AUDIO'],
+                        'speechConfig' => [
+                            'voiceConfig' => [
+                                'prebuiltVoiceConfig' => [
+                                    'voiceName' => $ttsVoice,
+                                ],
+                            ],
+                        ],
+                    ],
+                ]);
+
+                if ($resp->successful()) {
+                    $inlineData = $resp->json('candidates.0.content.parts.0.inlineData')
+                        ?? $resp->json('candidates.0.content.parts.0.inline_data');
+                    $audioB64 = $inlineData['data'] ?? null;
+                    $mimeType = strtolower((string) ($inlineData['mimeType'] ?? $inlineData['mime_type'] ?? 'audio/L16;rate=24000'));
+
+                    if (!empty($audioB64)) {
+                        $rawBytes = base64_decode($audioB64, true);
+                        if ($rawBytes !== false && strlen($rawBytes) > 0) {
+                            if (str_contains($mimeType, 'l16') || str_contains($mimeType, 'pcm')) {
+                                $sampleRate = 24000;
+                                if (preg_match('/rate=(\d+)/', $mimeType, $m)) {
+                                    $sampleRate = (int) $m[1];
+                                }
+                                $wavBytes = self::wrapPcmInWav($rawBytes, $sampleRate, 1, 16);
+                                $relPath = 'audio_messages/beifahrer_' . Str::random(24) . '.wav';
+                                Storage::disk('public')->put($relPath, $wavBytes);
+                                return $relPath;
+                            }
+
+                            $ext = str_contains($mimeType, 'mpeg') || str_contains($mimeType, 'mp3') ? 'mp3' : 'wav';
+                            $relPath = 'audio_messages/beifahrer_' . Str::random(24) . '.' . $ext;
+                            Storage::disk('public')->put($relPath, $rawBytes);
+                            return $relPath;
+                        }
+                    }
+                } else {
+                    Log::warning('Gemini TTS HTTP ' . $resp->status() . ': ' . Str::limit($resp->body(), 300));
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Gemini TTS Fehler: ' . $e->getMessage());
+            }
+        }
+
+        // 2. OpenAI TTS Fallback (falls OPENAI_API_KEY gesetzt)
+        $openaiKey = config('services.openai.key') ?: env('OPENAI_API_KEY');
+        if (!empty($openaiKey)) {
+            try {
+                $resp = Http::withoutVerifying()
+                    ->withToken($openaiKey)
+                    ->timeout(25)
+                    ->post('https://api.openai.com/v1/audio/speech', [
+                        'model' => config('services.openai.tts_model') ?: 'tts-1',
+                        'voice' => config('services.openai.tts_voice') ?: 'nova',
+                        'input' => $spokenText,
+                        'response_format' => 'mp3',
+                    ]);
+
+                if ($resp->successful() && strlen($resp->body()) > 0) {
+                    $relPath = 'audio_messages/beifahrer_' . Str::random(24) . '.mp3';
+                    Storage::disk('public')->put($relPath, $resp->body());
+                    return $relPath;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('OpenAI TTS Fehler: ' . $e->getMessage());
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Bereinigt Markdown, Codeblöcke und URLs für eine angenehme Sprachausgabe.
+     */
+    protected static function prepareTextForSpeech(string $text): string
+    {
+        // Codeblöcke und Markdown-Bilder durch kurze Hinweise ersetzen
+        $clean = preg_replace('/```[\s\S]*?```/u', ' Den Code habe ich dir im Chat aufgeschrieben. ', $text);
+        $clean = preg_replace('/!\[[^\]]*\]\([^\)]+\)/u', ' Das Bild findest du direkt hier im Chat. ', $clean);
+        // Markdown-Links [Text](URL) -> Text
+        $clean = preg_replace('/\[([^\]]+)\]\([^\)]+\)/u', '$1', $clean);
+        // Rohe URLs entfernen
+        $clean = preg_replace('/https?:\/\/\S+/u', '', $clean);
+        // Markdown-Formatierungen entfernen
+        $clean = str_replace(['**', '__', '`', '###', '##', '#'], '', $clean);
+        $clean = preg_replace('/^\s*[-*]\s+/mu', '', $clean);
+        $clean = trim(preg_replace('/\s+/u', ' ', $clean));
+
+        // Sinnvolle Länge für eine Sprachnachricht (~900 Zeichen)
+        if (mb_strlen($clean, 'UTF-8') > 900) {
+            $clean = mb_substr($clean, 0, 890, 'UTF-8') . ' ... Den Rest kannst du direkt im Text nachlesen.';
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Verpackt rohe 16-bit PCM-Daten in eine gültige WAV-Datei (ohne FFmpeg).
+     */
+    protected static function wrapPcmInWav(string $pcmData, int $sampleRate = 24000, int $channels = 1, int $bitsPerSample = 16): string
+    {
+        $byteRate = $sampleRate * $channels * ($bitsPerSample / 8);
+        $blockAlign = $channels * ($bitsPerSample / 8);
+        $dataSize = strlen($pcmData);
+        $chunkSize = 36 + $dataSize;
+
+        $header = pack(
+            'A4VA4A4VvvVVvvA4V',
+            'RIFF',
+            $chunkSize,
+            'WAVE',
+            'fmt ',
+            16,
+            1, // PCM
+            $channels,
+            $sampleRate,
+            $byteRate,
+            $blockAlign,
+            $bitsPerSample,
+            'data',
+            $dataSize
+        );
+
+        return $header . $pcmData;
     }
 
     /**
@@ -698,10 +1011,11 @@ class CopilotService
             . "- Gib NUR den fertig korrigierten Text zurück, OHNE Erklärungen, OHNE Anführungszeichen, OHNE Einleitung.";
 
         // 1. Google Gemini API
-        $geminiKey = env('GEMINI_API_KEY');
+        $geminiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
         if (!empty($geminiKey)) {
             try {
-                $geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={$geminiKey}";
+                $geminiModel = config('services.gemini.model') ?: 'gemini-2.5-flash';
+                $geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$geminiModel}:generateContent?key={$geminiKey}";
                 $resp = Http::withoutVerifying()->timeout(8)->post($geminiUrl, [
                     'system_instruction' => ['parts' => [['text' => $systemPrompt]]],
                     'contents' => [['role' => 'user', 'parts' => [['text' => $clean]]]],
@@ -715,11 +1029,12 @@ class CopilotService
         }
 
         // 2. Groq API
-        $groqKey = env('GROQ_API_KEY');
+        $groqKey = config('services.groq.key') ?: env('GROQ_API_KEY');
         if (!empty($groqKey)) {
             try {
+                $groqModel = config('services.groq.model') ?: 'llama-3.3-70b-versatile';
                 $resp = Http::withoutVerifying()->withToken($groqKey)->timeout(8)->post('https://api.groq.com/openai/v1/chat/completions', [
-                    'model' => 'llama-3.3-70b-versatile',
+                    'model' => $groqModel,
                     'messages' => [
                         ['role' => 'system', 'content' => $systemPrompt],
                         ['role' => 'user', 'content' => $clean]
