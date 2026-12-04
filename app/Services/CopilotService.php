@@ -312,7 +312,7 @@ class CopilotService
         $geminiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
         if (!empty($geminiKey)) {
             try {
-                $geminiModel = config('services.gemini.model') ?: 'gemini-2.5-flash';
+                $geminiModel = config('services.gemini.model') ?: 'gemini-3.5-flash-lite';
                 $contents = [];
                 $historyList = $history->values();
                 $lastIndex = $historyList->count() - 1;
@@ -1014,7 +1014,7 @@ class CopilotService
         $geminiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
         if (!empty($geminiKey)) {
             try {
-                $geminiModel = config('services.gemini.model') ?: 'gemini-2.5-flash';
+                $geminiModel = config('services.gemini.model') ?: 'gemini-3.5-flash-lite';
                 $geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/{$geminiModel}:generateContent?key={$geminiKey}";
                 $resp = Http::withoutVerifying()->timeout(8)->post($geminiUrl, [
                     'system_instruction' => ['parts' => [['text' => $systemPrompt]]],
