@@ -253,9 +253,46 @@ class CopilotService
 
             $audioPath = $userMessage->audio_path ?: null;
             $hasAudio = !empty($audioPath);
+            $userImagePath = $userMessage->image_path ?: null;
             $rawContent = trim((string) ($userMessage->content ?? ''));
 
-            $replyText = self::queryAi($history, $userName, $rawContent, $audioPath);
+            $replyImagePath = null;
+            $replyText = '';
+
+            // Direkte Nano-Banana-Bildgenerierung / Bildbearbeitung im Beifahrer-Chat
+            if (!$hasAudio && $rawContent !== '' && (self::isImageRequest($rawContent) || !empty($userImagePath))) {
+                $profile = self::getUserProfile($userName);
+                $seedBase64 = null;
+                $seedMime = null;
+
+                if (!empty($userImagePath) && Storage::disk('public')->exists($userImagePath)) {
+                    $fullImg = Storage::disk('public')->path($userImagePath);
+                    $imgBytes = @file_get_contents($fullImg);
+                    if ($imgBytes !== false && strlen($imgBytes) > 0) {
+                        $seedBase64 = base64_encode($imgBytes);
+                        $seedMime = self::getImageMimeType($fullImg);
+                    }
+                }
+
+                // Nur bei echtem Bildwunsch oder Bild+Bearbeitungswunsch Nano Banana anwerfen
+                if (self::isImageRequest($rawContent) || ($seedBase64 !== null && self::isImageEditRequest($rawContent))) {
+                    $styledPrompt = self::buildNanoBananaPrompt($profile, $rawContent, $seedBase64 !== null);
+                    $banana = self::generateImageWithNanoBanana($styledPrompt, '1:1', $seedBase64, $seedMime);
+
+                    if ($banana !== null && !empty($banana['bytes'])) {
+                        $relPath = 'messages/banana_' . Str::random(24) . '.' . $banana['ext'];
+                        Storage::disk('public')->put($relPath, $banana['bytes']);
+                        $replyImagePath = $relPath;
+                        $replyText = $seedBase64 !== null
+                            ? "🍌✨ Fertig bearbeitet mit Nano Banana, {$profile['name']}! Wie gefällt dir das Ergebnis?"
+                            : "🍌✨ Hier ist dein neues Bild von Nano Banana, {$profile['name']}! Wenn du andere Farben oder Details möchtest, sag einfach Bescheid.";
+                    }
+                }
+            }
+
+            if ($replyText === '') {
+                $replyText = self::queryAi($history, $userName, $rawContent, $audioPath);
+            }
 
             if (!$replyText) {
                 $replyText = "Bin da, {$userName}! Ich habe dich gehört. Wie kann ich dir am besten unter die Arme greifen?";
@@ -268,10 +305,11 @@ class CopilotService
                 $replyAudioPath = self::generateSpeechAudio($replyText);
             }
 
-            // Antwortnachricht des Beifahrers anlegen (Text + optionale Sprachnachricht)
+            // Antwortnachricht des Beifahrers anlegen (Text + optionales Bild / Sprachnachricht)
             $botMessage = $conversation->messages()->create([
                 'sender_id' => $bot->id,
                 'content' => $replyText,
+                'image_path' => $replyImagePath,
                 'audio_path' => $replyAudioPath,
             ]);
             $botMessage->load(['sender', 'reactions']);
@@ -737,6 +775,180 @@ class CopilotService
         );
 
         return $header . $pcmData;
+    }
+
+    /**
+     * Prüft, ob eine Nachricht ein Bild-, Grafik- oder Malvorlagen-Wunsch ist.
+     */
+    public static function isImageRequest(string $msg): bool
+    {
+        return (bool) (
+            preg_match('/\b(mal|male|zeichne|zeichnest|erstell|erstelle|generier|generiere|zaubere|banana)\b.*\b(bild|grafik|zeichnung|foto|malvorlage|illustration|avatar|poster|skizze|ausmalbild)\b/iu', $msg) ||
+            preg_match('/\b(bild|malvorlage|ausmalbild|zeichnung|illustration)\s+(?:von|vom|über|zu)\b/iu', $msg) ||
+            preg_match('/\b(mal|male|zeichne)\s+(?:mir\s+)?(?:ein|eine|einen|etwas)\b/iu', $msg) ||
+            preg_match('/\b(kannst du|könntest du)\b.*\b(malen|zeichnen|illustrieren)\b/iu', $msg)
+        );
+    }
+
+    /**
+     * Prüft, ob eine Nachricht zu einem mitgeschickten Foto ein Bearbeitungswunsch ist.
+     */
+    public static function isImageEditRequest(string $msg): bool
+    {
+        return (bool) preg_match('/\b(mach|mache|ändere|bearbeite|verwandle|wandle|erstelle|zeichne|mal|male|stil|comic|anime|minecraft|malvorlage|ausmalbild|hintergrund|farbe|farben|cartoon|pixar|3d)\b/iu', $msg);
+    }
+
+    /**
+     * Ermittelt den Bild-MIME-Type anhand der Dateiendung.
+     */
+    protected static function getImageMimeType(string $filePath): string
+    {
+        return match (strtolower(pathinfo($filePath, PATHINFO_EXTENSION))) {
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            'gif' => 'image/gif',
+            default => 'image/jpeg',
+        };
+    }
+
+    /**
+     * Veredelt den Bild-Prompt passend zum jeweiligen Familienmitglied für Nano Banana.
+     */
+    protected static function buildNanoBananaPrompt(array $profile, string $msg, bool $isEdit = false): string
+    {
+        $type = $profile['type'] ?? 'family';
+        $lower = mb_strtolower($msg, 'UTF-8');
+
+        if ($isEdit) {
+            return "Edit the provided image according to this German instruction while keeping the main subject recognizable and high quality: {$msg}";
+        }
+
+        $isColoringPage = str_contains($lower, 'malvorlage')
+            || str_contains($lower, 'ausmal')
+            || str_contains($lower, 'malbuch')
+            || str_contains($lower, 'schwarz weiß')
+            || str_contains($lower, 'schwarz-weiß');
+
+        if ($isColoringPage) {
+            return "Create a clean black-and-white kids coloring book page with bold crisp outlines, pure white background, no shading, no gray tones, based on: {$msg}";
+        }
+
+        if ($type === 'leon' || str_contains($lower, 'minecraft') || str_contains($lower, 'roblox')) {
+            return "Create a vibrant, high-detail gaming illustration matching this request: {$msg}. If Minecraft is mentioned, use authentic 3D voxel cubic blocks with dynamic lighting.";
+        }
+
+        if ($type === 'jil' || $type === 'zoe') {
+            return "Create a charming, colorful, kid-friendly storybook / animated illustration with warm lighting and adorable details for: {$msg}";
+        }
+
+        return "Create a high-quality, detailed, visually stunning image for: {$msg}";
+    }
+
+    /**
+     * Generiert oder bearbeitet ein Bild über Google Gemini Nano Banana.
+     *
+     * @return array{bytes:string,base64:string,mime_type:string,ext:string,model:string}|null
+     */
+    public static function generateImageWithNanoBanana(
+        string $prompt,
+        string $aspectRatio = '1:1',
+        ?string $seedImageBase64 = null,
+        ?string $seedMimeType = null
+    ): ?array {
+        $geminiKey = config('services.gemini.key') ?: env('GEMINI_API_KEY');
+        if (empty($geminiKey)) {
+            return null;
+        }
+
+        $configuredModel = config('services.gemini.image_model') ?: 'gemini-3.1-flash-image-preview';
+        $modelsToTry = array_values(array_unique([
+            $configuredModel,
+            'gemini-3.1-flash-image-preview',
+            'gemini-2.5-flash-image',
+        ]));
+
+        $parts = [];
+        if (!empty($seedImageBase64)) {
+            $cleanB64 = preg_replace('/^data:image\/[a-zA-Z0-9+.-]+;base64,/', '', $seedImageBase64);
+            $parts[] = [
+                'inline_data' => [
+                    'mime_type' => $seedMimeType ?: 'image/jpeg',
+                    'data' => $cleanB64,
+                ],
+            ];
+        }
+        $parts[] = ['text' => $prompt];
+
+        $validRatios = ['1:1', '16:9', '9:16', '4:3', '3:4'];
+        $safeRatio = in_array($aspectRatio, $validRatios, true) ? $aspectRatio : '1:1';
+
+        foreach ($modelsToTry as $modelName) {
+            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent?key={$geminiKey}";
+            $payload = [
+                'contents' => [
+                    ['parts' => $parts],
+                ],
+                'generationConfig' => [
+                    'responseModalities' => ['IMAGE', 'TEXT'],
+                    'imageConfig' => [
+                        'aspectRatio' => $safeRatio,
+                    ],
+                ],
+            ];
+
+            for ($attempt = 1; $attempt <= 2; $attempt++) {
+                try {
+                    $resp = Http::withoutVerifying()->timeout(45)->post($url, $payload);
+
+                    // Falls ein Modell das imageConfig-Feld nicht akzeptiert, einmal ohne imageConfig probieren
+                    if ($resp->status() === 400 && isset($payload['generationConfig']['imageConfig'])) {
+                        unset($payload['generationConfig']['imageConfig']);
+                        $resp = Http::withoutVerifying()->timeout(45)->post($url, $payload);
+                    }
+
+                    if ($resp->successful()) {
+                        $candParts = $resp->json('candidates.0.content.parts', []);
+                        if (is_array($candParts)) {
+                            foreach ($candParts as $part) {
+                                $inline = $part['inlineData'] ?? $part['inline_data'] ?? null;
+                                if (is_array($inline) && !empty($inline['data'])) {
+                                    $rawBytes = base64_decode($inline['data'], true);
+                                    if ($rawBytes !== false && strlen($rawBytes) > 0) {
+                                        $mime = strtolower((string) ($inline['mimeType'] ?? $inline['mime_type'] ?? 'image/png'));
+                                        $ext = str_contains($mime, 'jpeg') || str_contains($mime, 'jpg')
+                                            ? 'jpg'
+                                            : (str_contains($mime, 'webp') ? 'webp' : 'png');
+
+                                        return [
+                                            'bytes' => $rawBytes,
+                                            'base64' => $inline['data'],
+                                            'mime_type' => $mime,
+                                            'ext' => $ext,
+                                            'model' => $modelName,
+                                        ];
+                                    }
+                                }
+                            }
+                        }
+                        break;
+                    }
+
+                    $status = $resp->status();
+                    Log::warning("Nano Banana ({$modelName}, Versuch {$attempt}) HTTP {$status}: " . Str::limit($resp->body(), 400));
+
+                    if (in_array($status, [429, 500, 503], true) && $attempt < 2) {
+                        usleep(900000);
+                        continue;
+                    }
+                    break;
+                } catch (\Throwable $e) {
+                    Log::warning("Nano Banana ({$modelName}) Fehler: " . $e->getMessage());
+                    break;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
