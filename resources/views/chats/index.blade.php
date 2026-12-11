@@ -8320,6 +8320,20 @@
             toggleStarMessage(msgId, msgInfo);
         };
 
+        // 5b. Print Button (🖨️ Formatiert drucken inkl. Bilder)
+        if (msgText || imgSrc) {
+            const printBtn = document.createElement('button');
+            printBtn.type = 'button';
+            printBtn.className = 'cc-msg-action-btn';
+            printBtn.title = 'Formatiert drucken (inkl. Bilder)';
+            printBtn.textContent = '🖨️';
+            printBtn.onclick = (e) => {
+                e.stopPropagation();
+                printChatMessageFormatted(msgText, senderName, timeStr, imgSrc);
+            };
+            actionsBar.appendChild(printBtn);
+        }
+
         // 6. Delete Button
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
@@ -8331,11 +8345,11 @@
             deleteChatMessage(msgId);
         };
 
-        actionsBar.appendChild(reactBtn);
-        actionsBar.appendChild(replyBtn);
-        actionsBar.appendChild(fwdBtn);
-        actionsBar.appendChild(pinBtn);
-        actionsBar.appendChild(starBtn);
+        actionsBar.insertBefore(starBtn, actionsBar.firstChild);
+        actionsBar.insertBefore(pinBtn, actionsBar.firstChild);
+        actionsBar.insertBefore(fwdBtn, actionsBar.firstChild);
+        actionsBar.insertBefore(replyBtn, actionsBar.firstChild);
+        actionsBar.insertBefore(reactBtn, actionsBar.firstChild);
         if (isMe && textEl) {
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
@@ -8354,6 +8368,186 @@
         // Render initial reactions if present
         if (INITIAL_REACTIONS[msgId]) {
             renderMessageReactions(msgId, INITIAL_REACTIONS[msgId]);
+        }
+    }
+
+    // 5c. 🖨️ FORMATIERTER MARKDOWN-DRUCK (INKL. BILDER)
+    function printChatMessageFormatted(rawMarkdown, senderName, timeStr, attachedImgSrc) {
+        let cleanMd = (rawMarkdown || '').trim();
+        const quoteMatch = cleanMd.match(/^> 💬 @([^:]+): "([^"]*)"\r?\n([\s\S]*)$/);
+        if (quoteMatch) {
+            cleanMd = (quoteMatch[3] || '').trim();
+        }
+
+        const renderedHtml = cleanMd
+            ? (typeof renderChatMarkdown === 'function'
+                ? renderChatMarkdown(cleanMd)
+                : (typeof marked !== 'undefined' && marked.parse ? marked.parse(cleanMd) : `<p>${escapeHtmlSimple(cleanMd).replace(/\n/g, '<br>')}</p>`))
+            : '';
+
+        const attachedImgHtml = attachedImgSrc
+            ? `<div class="cc-print-attached-img"><img src="${escapeHtmlSimple(attachedImgSrc)}" alt="Angehängtes Bild" /></div>`
+            : '';
+
+        const nowStr = new Date().toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        const metaDate = timeStr ? `${nowStr}, ${timeStr}` : nowStr;
+
+        const headingMatch = cleanMd.match(/^\s*#{1,3}\s+(.+)$/m);
+        const docTitle = headingMatch
+            ? headingMatch[1].replace(/[*_`#]/g, '').trim()
+            : `ChatConnect – ${senderName || 'Nachricht'}`;
+
+        const printHtml = `<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>${escapeHtmlSimple(docTitle)}</title>
+    <style>
+        @page { size: A4; margin: 16mm 16mm 18mm 16mm; }
+        * { box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            color: #1f2937;
+            line-height: 1.65;
+            font-size: 11.5pt;
+            margin: 0;
+            padding: 0;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+        .cc-print-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #f0fdfa;
+            border-left: 4px solid #00a884;
+            padding: 10px 14px;
+            margin-bottom: 18px;
+        }
+        .cc-print-sender { font-weight: 700; font-size: 12pt; color: #0f766e; }
+        .cc-print-sub { font-size: 8.5pt; color: #6b7280; margin-top: 2px; }
+        .cc-print-date { font-size: 9pt; color: #6b7280; white-space: nowrap; }
+        .cc-print-attached-img { text-align: center; margin: 0 0 16px 0; page-break-inside: avoid; }
+        .cc-print-body h1 {
+            font-size: 19pt;
+            color: #0f766e;
+            border-bottom: 1.5px solid #00a884;
+            padding-bottom: 5px;
+            margin: 14px 0 10px 0;
+            page-break-after: avoid;
+        }
+        .cc-print-body h2 { font-size: 15pt; color: #0f766e; margin: 14px 0 8px 0; page-break-after: avoid; }
+        .cc-print-body h3 { font-size: 12.5pt; color: #1f2937; margin: 12px 0 6px 0; page-break-after: avoid; }
+        .cc-print-body p { margin: 0 0 10px 0; }
+        .cc-print-body ul, .cc-print-body ol { margin: 0 0 10px 0; padding-left: 22px; }
+        .cc-print-body li { margin-bottom: 4px; }
+        .cc-print-body blockquote {
+            border-left: 3px solid #00a884;
+            background: #f0fdfa;
+            padding: 8px 14px;
+            margin: 10px 0 12px 0;
+            color: #374151;
+            page-break-inside: avoid;
+        }
+        .cc-print-body pre {
+            background: #f3f4f6;
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+            padding: 10px 12px;
+            overflow-x: auto;
+            font-size: 9.5pt;
+            page-break-inside: avoid;
+        }
+        .cc-print-body code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            background: #f3f4f6;
+            color: #0f766e;
+            padding: 1px 4px;
+            border-radius: 4px;
+            font-size: 0.92em;
+        }
+        .cc-print-body pre code { background: transparent; color: #1f2937; padding: 0; }
+        .cc-print-body hr { border: 0; border-top: 1px solid #e5e7eb; margin: 14px 0; }
+        .cc-print-body table { width: 100%; border-collapse: collapse; margin: 10px 0 14px 0; font-size: 10pt; }
+        .cc-print-body th, .cc-print-body td { border: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; }
+        .cc-print-body th { background: #f0fdfa; font-weight: 700; }
+        .cc-print-body img, .cc-print-attached-img img {
+            display: block;
+            max-width: 100%;
+            max-height: 155mm;
+            width: auto;
+            height: auto;
+            margin: 12px auto;
+            border-radius: 8px;
+            page-break-inside: avoid;
+        }
+    </style>
+</head>
+<body>
+    <div class="cc-print-header">
+        <div>
+            <div class="cc-print-sender">${escapeHtmlSimple(senderName || 'ChatConnect')}</div>
+            <div class="cc-print-sub">Aus ChatConnect gedruckt</div>
+        </div>
+        <div class="cc-print-date">${escapeHtmlSimple(metaDate)}</div>
+    </div>
+    ${attachedImgHtml}
+    <div class="cc-print-body">${renderedHtml}</div>
+</body>
+</html>`;
+
+        const oldFrame = document.getElementById('cc-print-iframe');
+        if (oldFrame) oldFrame.remove();
+
+        const iframe = document.createElement('iframe');
+        iframe.id = 'cc-print-iframe';
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        document.body.appendChild(iframe);
+
+        const doc = iframe.contentWindow.document;
+        doc.open();
+        doc.write(printHtml);
+        doc.close();
+
+        let printed = false;
+        const triggerPrint = () => {
+            if (printed) return;
+            printed = true;
+            try {
+                iframe.contentWindow.focus();
+                iframe.contentWindow.print();
+            } catch (err) {
+                console.error('Druckfehler:', err);
+            }
+            setTimeout(() => {
+                if (iframe.parentNode) iframe.remove();
+            }, 60000);
+        };
+
+        const imgs = Array.from(doc.querySelectorAll('img'));
+        if (imgs.length === 0) {
+            setTimeout(triggerPrint, 120);
+        } else {
+            let pending = imgs.length;
+            const onImgDone = () => {
+                pending -= 1;
+                if (pending <= 0) setTimeout(triggerPrint, 150);
+            };
+            imgs.forEach(img => {
+                if (img.complete) {
+                    onImgDone();
+                } else {
+                    img.addEventListener('load', onImgDone, { once: true });
+                    img.addEventListener('error', onImgDone, { once: true });
+                }
+            });
+            // Sicherheits-Timeout, falls ein externes Bild hängt
+            setTimeout(triggerPrint, 5000);
         }
     }
 

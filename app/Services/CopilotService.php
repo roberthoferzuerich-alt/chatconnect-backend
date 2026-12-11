@@ -259,8 +259,16 @@ class CopilotService
             $replyImagePath = null;
             $replyText = '';
 
+            // Weiterleitungs-Auftrag im Beifahrer-Chat (z. B. "Leite den Bericht an Jil weiter")
+            if (!$hasAudio && $rawContent !== '' && $sender && self::isForwardRequest($rawContent)) {
+                $forwardReply = self::handleForwardRequest($conversation, $sender, $bot, $userMessage, $rawContent);
+                if ($forwardReply !== null) {
+                    $replyText = $forwardReply;
+                }
+            }
+
             // Direkte Nano-Banana-Bildgenerierung / Bildbearbeitung im Beifahrer-Chat
-            if (!$hasAudio && $rawContent !== '' && (self::isImageRequest($rawContent) || !empty($userImagePath))) {
+            if ($replyText === '' && !$hasAudio && $rawContent !== '' && (self::isImageRequest($rawContent) || !empty($userImagePath))) {
                 $profile = self::getUserProfile($userName);
                 $seedBase64 = null;
                 $seedMime = null;
@@ -1360,6 +1368,306 @@ class CopilotService
         }
 
         return $res;
+    }
+
+    /**
+     * Erkennt, ob der Nutzer den Beifahrer bittet, einen Bericht / eine Nachricht
+     * an einen Kontakt oder eine Gruppe weiterzuleiten.
+     */
+    public static function isForwardRequest(string $rawContent): bool
+    {
+        $clean = self::stripQuotePrefix($rawContent);
+        $lower = mb_strtolower($clean, 'UTF-8');
+
+        // Direkte Schlüsselwörter für Weiterleiten
+        if (preg_match('/\b(weiterleiten|weiterzuleiten|leite\b.*\bweiter|leit\b.*\bweiter)\b/u', $lower)) {
+            return true;
+        }
+
+        // "Schick(e) / Send(e) / Teil(e) <Bericht/Geschichte/das/...> an <Name>"
+        $hasSendVerb = (bool) preg_match('/\b(schick|schicke|schicken|send|sende|senden|teil|teile|teilen)\b/u', $lower);
+        $hasTargetPrep = (bool) preg_match('/\b(an|für|mit)\b/u', $lower);
+        $hasRefNoun = (bool) preg_match('/\b(bericht|geschichte|story|text|nachricht|antwort|bild|foto|rezept|anleitung|zusammenfassung|artikel|gedicht|märchen|brief|info|infos|letzte|letzten|letztes|das|dies|diesen|diese|es)\b/u', $lower);
+
+        return $hasSendVerb && $hasTargetPrep && $hasRefNoun;
+    }
+
+    /**
+     * Entfernt ein optionales ChatConnect-Zitatpräfix (`> 💬 @Sender: "..."\n`).
+     */
+    protected static function stripQuotePrefix(string $raw): string
+    {
+        if (preg_match('/^> 💬 @([^:]+): "([^"]*)"\r?\n([\s\S]*)$/u', $raw, $m)) {
+            return trim($m[3]);
+        }
+        return trim($raw);
+    }
+
+    /**
+     * Führt eine Weiterleitung im Namen des Nutzers an erkannte Kontakte/Gruppen aus.
+     */
+    protected static function handleForwardRequest(
+        Conversation $botConversation,
+        User $sender,
+        User $bot,
+        Message $userMessage,
+        string $rawContent
+    ): ?string {
+        $instruction = self::stripQuotePrefix($rawContent);
+        $firstName = explode(' ', trim($sender->name))[0] ?: $sender->name;
+
+        // 1. Quell-Nachricht ermitteln (entweder zitiert oder letzte inhaltliche Beifahrer-Nachricht)
+        $sourceMessage = self::resolveForwardSourceMessage($botConversation, $bot, $userMessage, $rawContent);
+        if (!$sourceMessage) {
+            return "🤔 Ich habe leider keinen Bericht oder keine Nachricht gefunden, die ich weiterleiten könnte, {$firstName}.";
+        }
+
+        // 2. Empfänger (Kontakte & Gruppen) aus der Anweisung ermitteln
+        $targets = self::resolveForwardTargets($sender, $bot, $instruction);
+
+        if (empty($targets)) {
+            $availableNames = self::listAvailableTargetNames($sender, $bot);
+            $hint = !empty($availableNames)
+                ? "\n\nVerfügbare Kontakte & Gruppen: **" . implode('**, **', $availableNames) . "**."
+                : '';
+            return "❓ An wen soll ich den Bericht weiterleiten, {$firstName}? Nenne mir einfach den Namen (z. B. *„Leite das an Jil weiter“*).{$hint}";
+        }
+
+        // 3. Weiterzuleitenden Inhalt aufbereiten
+        $originalContent = trim((string) ($sourceMessage->content ?? ''));
+        $prefix = "↪️ *Weitergeleitet vom Beifahrer*\n\n";
+        $forwardContent = $originalContent !== ''
+            ? (str_starts_with($originalContent, '↪️') ? $originalContent : $prefix . $originalContent)
+            : '↪️ *Weitergeleitet vom Beifahrer*';
+
+        $sentLabels = [];
+
+        foreach ($targets as $target) {
+            /** @var Conversation $targetConv */
+            $targetConv = $target['conversation'];
+            $targetLabel = $target['label'];
+
+            $forwardedMsg = $targetConv->messages()->create([
+                'sender_id' => $sender->id,
+                'content' => $forwardContent,
+                'image_path' => $sourceMessage->image_path,
+                'file_path' => $sourceMessage->file_path,
+                'file_name' => $sourceMessage->file_name,
+            ]);
+            $forwardedMsg->load(['sender', 'reactions']);
+            $targetConv->update(['last_message_id' => $forwardedMsg->id]);
+
+            // Live-Broadcast an WebSockets
+            try {
+                broadcast(new MessageSent($forwardedMsg));
+            } catch (\Throwable $e) {
+                Log::warning('Beifahrer Forward Broadcast: ' . $e->getMessage());
+            }
+
+            // Push-Benachrichtigung an alle anderen Teilnehmer im Ziel-Chat
+            $recipients = $targetConv->users()->where('users.id', '!=', $sender->id)->get();
+            foreach ($recipients as $recipient) {
+                self::sendUserPushNotification($targetConv, $sender, $recipient, $forwardedMsg);
+            }
+
+            $sentLabels[] = $targetLabel;
+        }
+
+        $joined = implode('** und **', $sentLabels);
+        $mediaNote = $sourceMessage->image_path ? ' (inkl. Bild)' : '';
+        return "✅ Erledigt, {$firstName}! Ich habe den Bericht{$mediaNote} in deinem Namen an **{$joined}** weitergeleitet. 📨";
+    }
+
+    /**
+     * Findet die passende Nachricht im Beifahrer-Chat zum Weiterleiten.
+     */
+    protected static function resolveForwardSourceMessage(
+        Conversation $botConversation,
+        User $bot,
+        Message $userMessage,
+        string $rawContent
+    ): ?Message {
+        // Falls der Nutzer eine bestimmte Nachricht zitiert hat
+        if (preg_match('/^> 💬 @([^:]+): "([^"]*)"\r?\n/u', $rawContent, $m)) {
+            $quotedSnippet = trim($m[2]);
+            if ($quotedSnippet !== '') {
+                $needle = mb_substr($quotedSnippet, 0, 40, 'UTF-8');
+                $matched = $botConversation->messages()
+                    ->where('id', '<', $userMessage->id)
+                    ->where('content', 'like', '%' . $needle . '%')
+                    ->orderByDesc('id')
+                    ->first();
+                if ($matched) {
+                    return $matched;
+                }
+            }
+        }
+
+        // Standard: letzte inhaltliche Beifahrer-Nachricht (ohne kurze Weiterleitungs-Bestätigungen)
+        $candidates = $botConversation->messages()
+            ->where('id', '<', $userMessage->id)
+            ->where('sender_id', $bot->id)
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+
+        foreach ($candidates as $candidate) {
+            $text = trim((string) ($candidate->content ?? ''));
+            if (
+                str_starts_with($text, '✅ Erledigt') ||
+                str_starts_with($text, '❓ An wen') ||
+                str_starts_with($text, '🤔 Ich habe leider keinen Bericht')
+            ) {
+                continue;
+            }
+            if ($text !== '' || !empty($candidate->image_path) || !empty($candidate->file_path)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Sucht alle im Text erwähnten Empfänger (Gruppen & Kontakte) und liefert Ziel-Konversationen.
+     *
+     * @return array<int, array{conversation: Conversation, label: string}>
+     */
+    protected static function resolveForwardTargets(User $sender, User $bot, string $instruction): array
+    {
+        $lowerInstr = mb_strtolower($instruction, 'UTF-8');
+        $targets = [];
+        $usedConvIds = [];
+
+        // 1. Gruppenchats des Nutzers prüfen
+        $groupConvs = $sender->conversations()
+            ->where('is_group', true)
+            ->whereNotNull('name')
+            ->get();
+
+        foreach ($groupConvs as $group) {
+            $groupName = trim((string) $group->name);
+            if ($groupName === '') {
+                continue;
+            }
+            $lowerName = mb_strtolower($groupName, 'UTF-8');
+            if (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($lowerName, '/') . '(?![\p{L}\p{N}])/u', $lowerInstr)) {
+                $targets[] = ['conversation' => $group, 'label' => $groupName];
+                $usedConvIds[] = $group->id;
+            }
+        }
+
+        // 2. Kontakte / Benutzer prüfen (außer sich selbst und Beifahrer-Bot)
+        $otherUsers = User::where('id', '!=', $sender->id)
+            ->where('id', '!=', $bot->id)
+            ->get();
+
+        foreach ($otherUsers as $candidate) {
+            $fullName = trim((string) $candidate->name);
+            if ($fullName === '') {
+                continue;
+            }
+            $lowerFull = mb_strtolower($fullName, 'UTF-8');
+            $firstPart = mb_strtolower(explode(' ', $fullName)[0], 'UTF-8');
+
+            $matched = preg_match('/(?<![\p{L}\p{N}])' . preg_quote($lowerFull, '/') . '(?![\p{L}\p{N}])/u', $lowerInstr)
+                || (mb_strlen($firstPart, 'UTF-8') >= 2 && preg_match('/(?<![\p{L}\p{N}])' . preg_quote($firstPart, '/') . '(?![\p{L}\p{N}])/u', $lowerInstr));
+
+            if ($matched) {
+                $directConv = self::findOrCreateDirectConversation($sender, $candidate);
+                if (!in_array($directConv->id, $usedConvIds, true)) {
+                    $targets[] = ['conversation' => $directConv, 'label' => $fullName];
+                    $usedConvIds[] = $directConv->id;
+                }
+            }
+        }
+
+        return $targets;
+    }
+
+    /**
+     * Findet oder erstellt eine 1-zu-1-Konversation zwischen zwei Benutzern.
+     */
+    protected static function findOrCreateDirectConversation(User $userA, User $userB): Conversation
+    {
+        $existing = Conversation::where('is_group', false)
+            ->whereHas('users', fn ($q) => $q->where('users.id', $userA->id))
+            ->whereHas('users', fn ($q) => $q->where('users.id', $userB->id))
+            ->withCount('users')
+            ->get()
+            ->first(fn ($c) => $c->users_count === 2);
+
+        if ($existing) {
+            return $existing;
+        }
+
+        $conv = Conversation::create(['is_group' => false]);
+        $conv->users()->attach([$userA->id, $userB->id]);
+        return $conv;
+    }
+
+    /**
+     * Listet verfügbare Kontakt- und Gruppennamen als Hilfe bei Rückfragen.
+     */
+    protected static function listAvailableTargetNames(User $sender, User $bot): array
+    {
+        $names = [];
+        $groups = $sender->conversations()->where('is_group', true)->whereNotNull('name')->pluck('name')->all();
+        foreach ($groups as $g) {
+            if (trim((string) $g) !== '') {
+                $names[] = trim((string) $g);
+            }
+        }
+        $users = User::where('id', '!=', $sender->id)
+            ->where('id', '!=', $bot->id)
+            ->orderBy('name')
+            ->limit(12)
+            ->pluck('name')
+            ->all();
+        foreach ($users as $u) {
+            if (trim((string) $u) !== '') {
+                $names[] = trim((string) $u);
+            }
+        }
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Schickt eine Push-Benachrichtigung im Namen eines Benutzers (z. B. beim Weiterleiten).
+     */
+    protected static function sendUserPushNotification(Conversation $conversation, User $sender, ?User $recipient, Message $message): void
+    {
+        if (!$recipient || empty($recipient->fcm_token)) {
+            return;
+        }
+
+        try {
+            $messaging = app('firebase.messaging');
+            $title = $conversation->is_group && !empty($conversation->name)
+                ? "{$sender->name} ({$conversation->name})"
+                : $sender->name;
+
+            $fcmMessage = \Kreait\Firebase\Messaging\CloudMessage::new()
+                ->withToken($recipient->fcm_token)
+                ->withNotification(\Kreait\Firebase\Messaging\Notification::create(
+                    $title,
+                    Str::limit($message->content ?: '📷 Bild', 120)
+                ))
+                ->withAndroidConfig(\Kreait\Firebase\Messaging\AndroidConfig::fromArray([
+                    'notification' => [
+                        'channel_id' => 'chat_messages_channel',
+                        'sound' => 'default',
+                    ],
+                ]))
+                ->withData([
+                    'conversation_id' => (string) $conversation->id,
+                    'type' => 'chat_message',
+                ]);
+
+            $messaging->send($fcmMessage);
+        } catch (\Throwable $e) {
+            Log::info('Beifahrer Forward FCM Push nicht gesendet: ' . $e->getMessage());
+        }
     }
 
     /**
