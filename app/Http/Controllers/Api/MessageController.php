@@ -131,7 +131,11 @@ class MessageController extends Controller
 
         // Falls Nachricht im Beifahrer-Chat gesendet wurde, antwortet der Beifahrer automatisch
         try {
-            \App\Services\CopilotService::handleIncomingMessage($conversation, $message);
+            $copilotOptions = array_filter([
+                'coloring_format' => $request->input('coloring_format'),
+                'coloring_style' => $request->input('coloring_style'),
+            ], fn ($v) => is_string($v) && trim($v) !== '');
+            \App\Services\CopilotService::handleIncomingMessage($conversation, $message, $copilotOptions);
         } catch (\Throwable $e) {
             \Log::error('Beifahrer handleIncomingMessage Fehler: ' . $e->getMessage());
         }

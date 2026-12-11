@@ -173,31 +173,40 @@ Gerade für Kinder, die schnell lostippen oder das Schreiben auf Tastaturen übe
 
 ## 17. Bilder, Grafiken & Malvorlagen im Chat generieren 🎨
 
-Der Beifahrer kann ab sofort direkt im Chat auf Zuruf Bilder zaubern:
+Der Beifahrer kann direkt im Chat auf Zuruf Bilder und kindgerechte Malvorlagen zaubern:
 
-- **Befehle im Chat:** Schreibe dem Beifahrer einfach, was du sehen möchtest:
+- **Beispiel-Befehle für Malvorlagen (schwarz-weiß zum Ausmalen):**
+  - 🥕 *„Erstelle eine einfache Malvorlage von einer frechen Karotte im Hochformat“*
   - 🐱 *„Erstelle eine Malvorlage für eine Katze zum Ausmalen“*
+  - 🦄 *„Zeichne mir eine Malvorlage von einem Einhorn auf einer Wiese im Querformat“*
+  - 🦕 *„Mach ein Ausmalbild von einem kleinen Dino als Quadrat“*
+  - 🌸 *„Erstelle eine detailreiche Malvorlage von einem Schmetterling im Blumenbeet“*
+  - 📷 *Foto mitschicken + Text:* *„Verwandle dieses Foto in eine kindgerechte Malvorlage“*
+- **Beispiel-Befehle für farbige Bilder:**
   - 🦄 *„Mal mir ein Bild von einem Regenbogen-Einhorn“*
   - 🏰 *„Zeichne mir eine Minecraft-Burg im Dschungel“*
-  - 🦕 *„Mal mir ein Bild von einem kleinen Dino im Weltall“*
-- **Automatische Stilanpassung:**
-  - Fragt jemand nach einer **Malvorlage**, wird ein sauberes Schwarz-Weiß-Ausmalbild mit klaren Umrissen ohne störende Schattierungen erzeugt.
-  - Fragt Leon nach Minecraft, rendert die KI den offiziellen 3D-Voxel-Stil.
-  - Fragt Zoe oder Jil, entstehen liebevolle, farbenfrohe Kunstwerke im Disney/Pixar-Animationsstil.
-- **Kostenlos & unbegrenzt:** Läuft vollautomatisch über integrierte HD-Bildmodelle ohne API-Kosten.
+- **Einstellbare Vorgaben in der App (*Einstellungen → Chats → Malvorlagen 🎨*):**
+  - **Seitenformat:** *Hochformat (A4 / 3:4)*, *Querformat (4:3)* oder *Quadrat (1:1)*
+  - **Zeichenstil / Alter:** *Einfach (dicke Linien)* für Jüngere, *Standard* oder *Detailreich*
+  - **Druckgröße auf A4:** *Klein (Postkarte)*, *Mittel (Halbe Seite)* oder *Groß (Ganze Seite A4)*
+  - *(Wenn du im Chat direkt z. B. „Querformat“ oder „detailreich“ dazuschreibst, übernimmt der Beifahrer diesen Sonderwunsch sofort.)*
+- **Weiterleiten per Zuruf:** Schreibe dem Beifahrer einfach *„Leite die Geschichte an Jil weiter“* oder *„Schick die Malvorlage an Zoe“* – er schickt sie direkt in deinem Namen weiter!
 
 ---
 
-## 18. 1-Klick A4-Druck für Malvorlagen & Kunstwerke 🖨️
+## 18. 1-Klick A4-Druck für Malvorlagen, Geschichten & Kunstwerke 🖨️
 
-Ausmalbilder und generierte Grafiken können sofort mit einem Klick zu Papier gebracht werden:
+Ausmalbilder, Gute-Nacht-Geschichten (inkl. Bildern) und Berichte können direkt formatiert ausgedruckt werden:
 
-1. **Direkt unter dem Chat-Bild:** Unter jeder generierten Grafik im Chat findest du zwei praktische Buttons:
-   - **`[🖨️ Drucken]`**: Öffnet sofort den optimierten Druckerdialog.
-   - **`[🔍 Groß]`**: Öffnet das Bild in der großen Vollbild-Lightbox mit Zoom.
-2. **In der Lightbox:** Klickst du auf ein Bild, findest du oben in der Leiste ebenfalls den Button **`[🖨️ Drucken]`**.
-3. **Im KI-Studio:** Neben dem Herunterladen-Knopf gibt es einen **`[🖨️ Drucken]`**-Knopf.
-4. **Optimiert für A4:** Das Bild wird im Hintergrund nahtlos und sauber zentriert auf A4-Größe formatiert (der Chat bleibt dabei geöffnet). Ideal, um Kindern sofort Malvorlagen für Buntstifte auszudrucken!
+1. **In der Flutter-App (Android / iOS):**
+   - **Lange auf die Geschichte oder Malvorlage drücken** ➔ **„Formatiert drucken (inkl. Bilder) 🖨️“** wählen.
+   - Der System-Druckdialog öffnet sich direkt mit fertigem A4-PDF (auch zum Speichern als PDF).
+   - Unter **Einstellungen → Chats → Drucker-Schriftgröße 🖨️** stellst du per **Schieberegler (10–22 pt)** die ideale Schriftgröße ein (z. B. **16 pt Vorlese-Schrift** für Gute-Nacht-Geschichten) und kannst per Checkbox **„Schönes Deckblatt mitdrucken 📖“** eine gestaltete Buch-Titelseite aktivieren.
+2. **In der WebApp (Browser am PC / Tablet):**
+   - Klicke in der Nachrichten-Aktionsleiste auf **`🖨️`** (*Formatiert drucken inkl. Bilder*) oder direkt unter einem generierten Bild auf **`[🖨️ Drucken]`**.
+3. **In der Lightbox & im KI-Studio:**
+   - Über **`[🖨️ Drucken]`** lässt sich jedes geöffnete Bild sofort zentriert auf A4 ausdrucken.
+4. **Perfekt für Buntstifte & Vorlesen:** Malvorlagen werden mit klaren schwarzen Konturen auf rein weißem Hintergrund gedruckt – je nach Einstellung als Postkarte, halbe Seite oder als große ganze A4-Seite!
 
 ---
 

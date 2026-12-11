@@ -225,7 +225,7 @@ class CopilotService
     /**
      * Verarbeitet eine eingehende Nachricht und lässt den Beifahrer antworten.
      */
-    public static function handleIncomingMessage(Conversation $conversation, Message $userMessage): ?Message
+    public static function handleIncomingMessage(Conversation $conversation, Message $userMessage, array $options = []): ?Message
     {
         $bot = self::getBotUser();
 
@@ -284,16 +284,38 @@ class CopilotService
 
                 // Nur bei echtem Bildwunsch oder Bild+Bearbeitungswunsch Nano Banana anwerfen
                 if (self::isImageRequest($rawContent) || ($seedBase64 !== null && self::isImageEditRequest($rawContent))) {
-                    $styledPrompt = self::buildNanoBananaPrompt($profile, $rawContent, $seedBase64 !== null);
-                    $banana = self::generateImageWithNanoBanana($styledPrompt, '1:1', $seedBase64, $seedMime);
+                    $isColoring = self::isColoringPageRequest($rawContent);
+                    $coloringOpts = self::resolveColoringOptions($rawContent, $options);
+                    $aspectRatio = $isColoring ? $coloringOpts['aspect_ratio'] : '1:1';
+                    $styledPrompt = self::buildNanoBananaPrompt(
+                        $profile,
+                        $rawContent,
+                        $seedBase64 !== null,
+                        $coloringOpts['style']
+                    );
+                    $banana = self::generateImageWithNanoBanana($styledPrompt, $aspectRatio, $seedBase64, $seedMime);
 
                     if ($banana !== null && !empty($banana['bytes'])) {
                         $relPath = 'messages/banana_' . Str::random(24) . '.' . $banana['ext'];
                         Storage::disk('public')->put($relPath, $banana['bytes']);
                         $replyImagePath = $relPath;
-                        $replyText = $seedBase64 !== null
-                            ? "🍌✨ Fertig bearbeitet mit Nano Banana, {$profile['name']}! Wie gefällt dir das Ergebnis?"
-                            : "🍌✨ Hier ist dein neues Bild von Nano Banana, {$profile['name']}! Wenn du andere Farben oder Details möchtest, sag einfach Bescheid.";
+                        if ($isColoring) {
+                            $formatLabel = match ($aspectRatio) {
+                                '4:3' => 'Querformat 4:3',
+                                '1:1' => 'Quadrat 1:1',
+                                default => 'Hochformat A4 (3:4)',
+                            };
+                            $styleLabel = match ($coloringOpts['style']) {
+                                'detailliert' => 'detailreich',
+                                'standard' => 'Standard',
+                                default => 'einfach & kindgerecht',
+                            };
+                            $replyText = "🖍️✨ Hier ist deine neue Malvorlage ({$formatLabel}, {$styleLabel}), {$profile['name']}!\n\nTipp: Einfach lange auf die Nachricht drücken und **„Formatiert drucken“** wählen – schon kommt sie perfekt zum Ausmalen aus dem Drucker! 🖨️";
+                        } else {
+                            $replyText = $seedBase64 !== null
+                                ? "🍌✨ Fertig bearbeitet mit Nano Banana, {$profile['name']}! Wie gefällt dir das Ergebnis?"
+                                : "🍌✨ Hier ist dein neues Bild von Nano Banana, {$profile['name']}! Wenn du andere Farben oder Details möchtest, sag einfach Bescheid.";
+                        }
                     }
                 }
             }
@@ -786,11 +808,66 @@ class CopilotService
     }
 
     /**
+     * Prüft, ob eine Nachricht ausdrücklich eine Malvorlage / ein Ausmalbild wünscht.
+     */
+    public static function isColoringPageRequest(string $msg): bool
+    {
+        $lower = mb_strtolower($msg, 'UTF-8');
+        return str_contains($lower, 'malvorlage')
+            || str_contains($lower, 'ausmal')
+            || str_contains($lower, 'malbuch')
+            || str_contains($lower, 'schwarz weiß')
+            || str_contains($lower, 'schwarz-weiß');
+    }
+
+    /**
+     * Ermittelt Seitenverhältnis und Zeichenstil für Malvorlagen aus Text + App-Einstellungen.
+     *
+     * @return array{aspect_ratio: string, style: string}
+     */
+    public static function resolveColoringOptions(string $msg, array $options = []): array
+    {
+        $lower = mb_strtolower($msg, 'UTF-8');
+
+        // 1. Seitenverhältnis: Textwunsch hat Vorrang vor App-Einstellung, Default 3:4 (A4 Hochformat)
+        $aspectRatio = $options['coloring_format'] ?? '3:4';
+        if (str_contains($lower, 'querformat') || str_contains($lower, 'landschaft') || str_contains($lower, '4:3')) {
+            $aspectRatio = '4:3';
+        } elseif (str_contains($lower, 'quadrat') || str_contains($lower, '1:1')) {
+            $aspectRatio = '1:1';
+        } elseif (str_contains($lower, 'hochformat') || str_contains($lower, '3:4') || str_contains($lower, 'a4')) {
+            $aspectRatio = '3:4';
+        }
+        if (!in_array($aspectRatio, ['3:4', '4:3', '1:1', '16:9', '9:16'], true)) {
+            $aspectRatio = '3:4';
+        }
+
+        // 2. Detailgrad / Stil
+        $style = $options['coloring_style'] ?? 'einfach';
+        if (str_contains($lower, 'detailreich') || str_contains($lower, 'detailliert') || str_contains($lower, 'fein')) {
+            $style = 'detailliert';
+        } elseif (str_contains($lower, 'einfach') || str_contains($lower, 'kleinkind') || str_contains($lower, 'dicke linien')) {
+            $style = 'einfach';
+        } elseif (str_contains($lower, 'standard') || str_contains($lower, 'normal')) {
+            $style = 'standard';
+        }
+        if (!in_array($style, ['einfach', 'standard', 'detailliert'], true)) {
+            $style = 'einfach';
+        }
+
+        return [
+            'aspect_ratio' => $aspectRatio,
+            'style' => $style,
+        ];
+    }
+
+    /**
      * Prüft, ob eine Nachricht ein Bild-, Grafik- oder Malvorlagen-Wunsch ist.
      */
     public static function isImageRequest(string $msg): bool
     {
         return (bool) (
+            self::isColoringPageRequest($msg) ||
             preg_match('/\b(mal|male|zeichne|zeichnest|erstell|erstelle|generier|generiere|zaubere|banana)\b.*\b(bild|grafik|zeichnung|foto|malvorlage|illustration|avatar|poster|skizze|ausmalbild)\b/iu', $msg) ||
             preg_match('/\b(bild|malvorlage|ausmalbild|zeichnung|illustration)\s+(?:von|vom|über|zu)\b/iu', $msg) ||
             preg_match('/\b(mal|male|zeichne)\s+(?:mir\s+)?(?:ein|eine|einen|etwas)\b/iu', $msg) ||
@@ -822,23 +899,31 @@ class CopilotService
     /**
      * Veredelt den Bild-Prompt passend zum jeweiligen Familienmitglied für Nano Banana.
      */
-    protected static function buildNanoBananaPrompt(array $profile, string $msg, bool $isEdit = false): string
-    {
+    protected static function buildNanoBananaPrompt(
+        array $profile,
+        string $msg,
+        bool $isEdit = false,
+        string $coloringStyle = 'einfach'
+    ): string {
         $type = $profile['type'] ?? 'family';
         $lower = mb_strtolower($msg, 'UTF-8');
+        $isColoringPage = self::isColoringPageRequest($msg);
+
+        if ($isEdit && $isColoringPage) {
+            return "Convert the provided photo into a clean, charming black-and-white kids coloring book page with crisp bold black outlines, pure white background, no shading, no gray tones, no filled black areas, keeping the main subject clearly recognizable. Additional German instruction: {$msg}";
+        }
 
         if ($isEdit) {
             return "Edit the provided image according to this German instruction while keeping the main subject recognizable and high quality: {$msg}";
         }
 
-        $isColoringPage = str_contains($lower, 'malvorlage')
-            || str_contains($lower, 'ausmal')
-            || str_contains($lower, 'malbuch')
-            || str_contains($lower, 'schwarz weiß')
-            || str_contains($lower, 'schwarz-weiß');
-
         if ($isColoringPage) {
-            return "Create a clean black-and-white kids coloring book page with bold crisp outlines, pure white background, no shading, no gray tones, based on: {$msg}";
+            $styleSpec = match ($coloringStyle) {
+                'detailliert' => 'rich playful storybook details, clean crisp black outlines, plenty of fun sections to color',
+                'standard' => 'friendly cute children coloring book style, clear medium-bold black outlines, balanced details',
+                default => 'extra bold thick black outlines, large simple open shapes easy for young children to color with crayons, minimal background clutter, super cute friendly shapes',
+            };
+            return "Create a joyful, child-friendly black-and-white coloring book page ({$styleSpec}), pure solid white background, strictly monochrome black ink line art only, NO shading, NO gradients, NO gray tones, NO text or watermarks, centered with a clean white margin for printing, based on: {$msg}";
         }
 
         if ($type === 'leon' || str_contains($lower, 'minecraft') || str_contains($lower, 'roblox')) {
