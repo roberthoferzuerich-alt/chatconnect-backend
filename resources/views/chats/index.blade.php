@@ -257,6 +257,22 @@
             }
         }
 
+        /* Fix für Tablets (>= 768px): Sidebar darf bei Split-View nie 100% Breite einnehmen */
+        @media screen and (min-width: 768px) {
+            #cc-chat-sidebar {
+                width: 320px !important;
+                min-width: 280px !important;
+                max-width: 340px !important;
+            }
+        }
+        @media screen and (min-width: 1024px) {
+            #cc-chat-sidebar {
+                width: 360px !important;
+                min-width: 320px !important;
+                max-width: 380px !important;
+            }
+        }
+
         /* Safe area support for notch and home bar / system navigation */
         .safe-area-bottom {
             padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 8px)) !important;
@@ -333,7 +349,7 @@
     </div>
 
     <!-- Sidebar (Chat List) -->
-    <div class="{{ $activeConversation ? 'hidden md:flex' : 'flex' }} w-full md:w-80 lg:w-96 md:min-w-[300px] lg:min-w-[340px] flex-col border-r border-gray-200 bg-white z-30 relative flex-shrink-0 h-full overflow-hidden">
+    <div id="cc-chat-sidebar" class="{{ $activeConversation ? 'hidden md:flex' : 'flex' }} w-full md:w-80 lg:w-96 md:min-w-[300px] lg:min-w-[340px] flex-col border-r border-gray-200 bg-white z-30 relative flex-shrink-0 h-full overflow-hidden">
         <!-- Header -->
         <div class="h-16 landscape-header bg-white flex items-center justify-between px-3 sm:px-4 py-2 border-b border-gray-100 flex-shrink-0 gap-2">
             <div class="flex items-center space-x-2.5 min-w-0 flex-1">
