@@ -930,7 +930,7 @@
                         
                         <!-- Text Input mit nativer Rechtschreibhilfe & Zauberstab -->
                         <div class="flex-1 min-w-0 relative">
-                            <input type="text" id="chat-input-field" name="content" placeholder="Schreibe eine Nachricht..." class="w-full bg-white rounded-lg pl-3 sm:pl-4 pr-9 sm:pr-10 py-2 sm:py-2.5 outline-none focus:ring-2 focus:ring-[#00a884] shadow-sm border border-transparent text-sm sm:text-[15px]" autofocus autocomplete="off" spellcheck="true" lang="de" autocorrect="on" autocapitalize="sentences">
+                            <input type="text" id="chat-input-field" name="content" placeholder="Schreibe eine Nachricht..." class="w-full bg-white rounded-lg pl-3 sm:pl-4 pr-9 sm:pr-10 py-2 sm:py-2.5 outline-none focus:ring-2 focus:ring-[#00a884] shadow-sm border border-transparent text-sm sm:text-[15px]" autocomplete="off" data-lpignore="true" data-1p-ignore="true" spellcheck="true" lang="de" autocorrect="on" autocapitalize="sentences">
                             <button type="button" id="magic-spell-btn" onclick="triggerMagicSpellCheck()" class="absolute right-1 sm:right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-teal-600 hover:text-teal-700 hover:bg-teal-50 rounded-full transition cursor-pointer z-10" title="✨ Text mit Zauberstab prüfen & korrigieren">
                                 <span class="text-sm">✨</span>
                             </button>
