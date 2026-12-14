@@ -732,8 +732,18 @@
                                 @endif
 
                                 @if($imgSrc)
-                                    <div class="mb-2 max-w-sm rounded-lg overflow-hidden cursor-pointer shadow-sm hover:opacity-95 transition" onclick="window.open('{{ $imgSrc }}', '_blank')">
-                                        <img src="{{ $imgSrc }}" alt="Bild" class="w-full max-h-72 object-cover rounded-lg" loading="lazy" />
+                                    <div class="mb-2 max-w-sm">
+                                        <div class="rounded-lg overflow-hidden cursor-pointer shadow-sm hover:opacity-95 transition" onclick="window.open('{{ $imgSrc }}', '_blank')">
+                                            <img src="{{ $imgSrc }}" alt="Bild" class="w-full max-h-72 object-cover rounded-lg" loading="lazy" decoding="async" />
+                                        </div>
+                                        <div class="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                                            <button type="button" onclick="event.stopPropagation(); if(typeof window.printImageDirect==='function'){window.printImageDirect('{{ $imgSrc }}', 'ChatConnect Bild');}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-bold border border-sky-200 transition cursor-pointer" title="Bild drucken">
+                                                <span>🖨️ Drucken</span>
+                                            </button>
+                                            <button type="button" onclick="event.stopPropagation(); archiveMessageToSynology({{ $msg->id }}, this)" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 transition cursor-pointer" title="Bild auf Synology NAS sichern">
+                                                <span>💾 Synology</span>
+                                            </button>
+                                        </div>
                                     </div>
                                 @endif
 
@@ -8148,23 +8158,36 @@
                     wrap.appendChild(img);
 
                     const bar = document.createElement('div');
-                    bar.className = 'flex items-center gap-2 mt-1.5';
+                    bar.className = 'flex items-center gap-2 mt-1.5 flex-wrap';
                     bar.innerHTML = `
                         <button type="button" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 hover:text-sky-800 text-xs font-bold border border-sky-200 transition shadow-xs cursor-pointer" title="Malvorlage / Bild drucken">
                             <span>🖨️ Drucken</span>
+                        </button>
+                        <button type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 hover:text-indigo-800 text-xs font-bold border border-indigo-200 transition shadow-xs cursor-pointer" title="Bild auf Synology NAS sichern">
+                            <span>💾 Synology</span>
                         </button>
                         <button type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-600 hover:text-gray-800 text-xs font-semibold border border-gray-200 transition shadow-xs cursor-pointer" title="In voller Größe anzeigen">
                             <span>🔍 Groß</span>
                         </button>
                     `;
-                    const pBtn = bar.querySelectorAll('button')[0];
+                    const btns = bar.querySelectorAll('button');
+                    const pBtn = btns[0];
                     pBtn.onclick = function(ev) {
                         ev.stopPropagation();
                         if (typeof window.printImageDirect === 'function') {
                             window.printImageDirect(img.src, img.alt || 'ChatConnect Ausdruck');
                         }
                     };
-                    const zBtn = bar.querySelectorAll('button')[1];
+                    const sBtn = btns[1];
+                    sBtn.onclick = function(ev) {
+                        ev.stopPropagation();
+                        const rowEl = img.closest('.chat-msg-row');
+                        const mId = rowEl ? parseInt(rowEl.getAttribute('data-msg-id'), 10) : 0;
+                        if (mId && typeof archiveMessageToSynology === 'function') {
+                            archiveMessageToSynology(mId, sBtn);
+                        }
+                    };
+                    const zBtn = btns[2];
                     zBtn.onclick = function(ev) {
                         ev.stopPropagation();
                         if (typeof openChatImageLightbox === 'function') {
