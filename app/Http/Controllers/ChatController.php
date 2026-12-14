@@ -729,4 +729,23 @@ class ChatController extends Controller
             'output' => $output
         ], 500);
     }
+
+    public function archiveToSynology(Request $request, Message $message)
+    {
+        $user = Auth::user();
+        $conversation = $message->conversation;
+        if (!$conversation || !$conversation->users()->where('users.id', $user->id)->exists()) {
+            return response()->json(['status' => 'error', 'message' => 'Kein Zugriff auf diese Nachricht.'], 403);
+        }
+
+        $mode = $request->input('mode'); // 'copy' oder 'move' (optional)
+        $result = \App\Services\SynologyArchiveService::archiveMessageImage($message, $user, is_string($mode) ? $mode : null);
+
+        return response()->json([
+            'status' => $result['ok'] ? 'success' : 'error',
+            'message' => $result['message'],
+            'target_relative' => $result['target_relative'] ?? null,
+            'mode' => $result['mode'] ?? null,
+        ], $result['ok'] ? 200 : 422);
+    }
 }

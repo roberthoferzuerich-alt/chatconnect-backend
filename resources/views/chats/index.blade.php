@@ -8350,6 +8350,20 @@
             actionsBar.appendChild(printBtn);
         }
 
+        // 5b2. Synology NAS Button (💾 Bild auf Synology sichern)
+        if (imgSrc || (msgText && msgText.includes('/storage/'))) {
+            const synoBtn = document.createElement('button');
+            synoBtn.type = 'button';
+            synoBtn.className = 'cc-msg-action-btn';
+            synoBtn.title = 'Bild auf Synology NAS sichern';
+            synoBtn.textContent = '💾';
+            synoBtn.onclick = (e) => {
+                e.stopPropagation();
+                archiveMessageToSynology(msgId, synoBtn);
+            };
+            actionsBar.appendChild(synoBtn);
+        }
+
         // 6. Delete Button
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
@@ -8566,6 +8580,221 @@
             setTimeout(triggerPrint, 5000);
         }
     }
+
+    // 5d. 💾 BILD AUF SYNOLOGY NAS SICHERN (WEG A: SMB-MOUNT AM PI)
+    function archiveMessageToSynology(msgId, btnEl) {
+        const origText = btnEl ? btnEl.textContent : '💾';
+        if (btnEl) {
+            btnEl.textContent = '⏳';
+            btnEl.disabled = true;
+        }
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+        fetch(`/messages/${msgId}/synology`, {
+            method: 'POST',
+            headers: {
+                'X-CSRF-TOKEN': csrfToken,
+                'Accept': 'application/json',
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({})
+        })
+        .then(async res => {
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.status === 'success') {
+                if (btnEl) btnEl.textContent = '✅';
+                if (typeof ccShowToast === 'function') {
+                    ccShowToast(data.message || '💾 Bild auf Synology gesichert!');
+                } else {
+                    alert(data.message || '💾 Bild auf Synology gesichert!');
+                }
+                setTimeout(() => {
+                    if (btnEl) {
+                        btnEl.textContent = origText;
+                        btnEl.disabled = false;
+                    }
+                }, 2500);
+            } else {
+                if (btnEl) {
+                    btnEl.textContent = origText;
+                    btnEl.disabled = false;
+                }
+                const errText = data.message || 'Synology-Sicherung fehlgeschlagen.';
+                if (typeof ccShowToast === 'function') {
+                    ccShowToast('⚠️ ' + errText);
+                } else {
+                    alert(errText);
+                }
+            }
+        })
+        .catch(err => {
+            if (btnEl) {
+                btnEl.textContent = origText;
+                btnEl.disabled = false;
+            }
+            if (typeof ccShowToast === 'function') {
+                ccShowToast('⚠️ Netzwerkfehler: ' + err.message);
+            }
+        });
+    }
+
+    // 5e. 🚗 ANIMIERTE BEIFAHRER-SPEICHER-SPRECHBLASE & LAZY-LOADING FÜR TABLETS
+    (function initTabletMemoryGuard() {
+        // Lazy-Loading & async Decoding für alle Bilder im Chat-Container aktivieren
+        function applyLazyImages() {
+            document.querySelectorAll('#messages-container img').forEach(img => {
+                if (!img.getAttribute('loading')) img.setAttribute('loading', 'lazy');
+                if (!img.getAttribute('decoding')) img.setAttribute('decoding', 'async');
+            });
+        }
+        applyLazyImages();
+
+        // Styles für animierte Sprechblase einmalig injizieren
+        if (!document.getElementById('cc-memory-bubble-style')) {
+            const st = document.createElement('style');
+            st.id = 'cc-memory-bubble-style';
+            st.textContent = `
+                @keyframes ccFloatBubble {
+                    0%, 100% { transform: translateY(0px); }
+                    50% { transform: translateY(-5px); }
+                }
+                @keyframes ccPulseDot {
+                    0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); }
+                    40% { opacity: 1; transform: scale(1.15); }
+                }
+                #cc-memory-bubble {
+                    position: fixed;
+                    bottom: 84px;
+                    right: 16px;
+                    z-index: 9500;
+                    max-width: 310px;
+                    background: linear-gradient(135deg, #ecfdf5 0%, #f0fdfa 100%);
+                    border: 2px solid #00a884;
+                    border-radius: 18px 18px 4px 18px;
+                    box-shadow: 0 12px 28px rgba(0, 168, 132, 0.22);
+                    padding: 12px 14px;
+                    color: #134e4a;
+                    font-size: 13px;
+                    line-height: 1.4;
+                    animation: ccFloatBubble 2.6s ease-in-out infinite;
+                }
+                .cc-mem-dot {
+                    display: inline-block;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 999px;
+                    background: #00a884;
+                    margin-left: 3px;
+                    animation: ccPulseDot 1.4s infinite both;
+                }
+                .cc-mem-dot:nth-child(2) { animation-delay: 0.2s; }
+                .cc-mem-dot:nth-child(3) { animation-delay: 0.4s; }
+            `;
+            document.head.appendChild(st);
+        }
+
+        let dismissedUntil = 0;
+
+        window.ccCleanupTabletMemory = function() {
+            const rows = Array.from(document.querySelectorAll('#messages-container .chat-msg-row'));
+            let cleanedCount = 0;
+            // Behalte die neuesten 18 Nachrichten komplett, entlade ältere Bilder aus dem RAM
+            const keepRecent = 18;
+            if (rows.length > keepRecent) {
+                const olderRows = rows.slice(0, rows.length - keepRecent);
+                olderRows.forEach(row => {
+                    row.querySelectorAll('img').forEach(img => {
+                        if (img.getAttribute('data-cc-unloaded') === '1') return;
+                        const origSrc = img.getAttribute('src');
+                        if (!origSrc || origSrc.startsWith('data:')) return;
+                        img.setAttribute('data-cc-orig-src', origSrc);
+                        img.setAttribute('data-cc-unloaded', '1');
+                        img.removeAttribute('src');
+                        img.style.display = 'none';
+                        const reloadBtn = document.createElement('button');
+                        reloadBtn.type = 'button';
+                        reloadBtn.className = 'text-xs px-2.5 py-1.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 font-semibold my-1 cursor-pointer';
+                        reloadBtn.textContent = '🖼️ Älteres Bild wieder laden';
+                        reloadBtn.onclick = function(ev) {
+                            ev.stopPropagation();
+                            img.setAttribute('src', origSrc);
+                            img.style.display = '';
+                            img.removeAttribute('data-cc-unloaded');
+                            reloadBtn.remove();
+                        };
+                        img.parentNode?.insertBefore(reloadBtn, img);
+                        cleanedCount++;
+                    });
+                });
+            }
+            const bubble = document.getElementById('cc-memory-bubble');
+            if (bubble) bubble.remove();
+            dismissedUntil = Date.now() + 5 * 60 * 1000;
+            if (typeof ccShowToast === 'function') {
+                ccShowToast(cleanedCount > 0
+                    ? `🧹 ${cleanedCount} ältere Bilder aus dem Tablet-Speicher entladen!`
+                    : '🧹 Speicher geprüft – dein Tablet läuft wieder flott!');
+            }
+        };
+
+        function showMemorySpeechBubble(reasonText) {
+            if (Date.now() < dismissedUntil) return;
+            if (document.getElementById('cc-memory-bubble')) return;
+            const el = document.createElement('div');
+            el.id = 'cc-memory-bubble';
+            el.innerHTML = `
+                <div style="display:flex;align-items:flex-start;gap:8px;">
+                    <div style="font-size:22px;line-height:1;">🚗</div>
+                    <div style="flex:1;">
+                        <div style="font-weight:700;color:#0f766e;margin-bottom:3px;">
+                            Beifahrer-Speicherwächter
+                            <span class="cc-mem-dot"></span><span class="cc-mem-dot"></span><span class="cc-mem-dot"></span>
+                        </div>
+                        <div style="margin-bottom:8px;">${reasonText}</div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button type="button" onclick="ccCleanupTabletMemory()" style="background:#00a884;color:#fff;border:none;border-radius:10px;padding:5px 10px;font-weight:700;font-size:12px;cursor:pointer;">🧹 Aufräumen</button>
+                            <button type="button" onclick="document.getElementById('cc-memory-bubble')?.remove();" style="background:#fff;color:#0f766e;border:1px solid #99f6e4;border-radius:10px;padding:5px 9px;font-size:12px;cursor:pointer;">Später</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(el);
+        }
+
+        async function checkMemoryPressure() {
+            applyLazyImages();
+            if (Date.now() < dismissedUntil) return;
+
+            // 1. JS Heap prüfen (Chrome / Android / Samsung Internet)
+            if (performance && performance.memory && performance.memory.jsHeapSizeLimit > 0) {
+                const ratio = performance.memory.usedJSHeapSize / performance.memory.jsHeapSizeLimit;
+                if (ratio >= 0.75) {
+                    showMemorySpeechBubble('Mein Arbeitsspeicher wird langsam voll! Tippe auf <b>Aufräumen</b>, dann blende ich ältere Bilder aus und flitze wieder schneller.');
+                    return;
+                }
+            }
+
+            // 2. Viele geladene Bilder auf Geräten mit wenig RAM (<= 4 GB)
+            const activeImages = document.querySelectorAll('#messages-container img:not([data-cc-unloaded="1"])').length;
+            const lowRamDevice = (navigator.deviceMemory && navigator.deviceMemory <= 4) || window.innerWidth <= 1024;
+            if (lowRamDevice && activeImages >= 14) {
+                showMemorySpeechBubble(`Hier sind gerade <b>${activeImages} Bilder</b> gleichzeitig im Speicher. Tippe auf <b>Aufräumen</b>, damit dein Tablet nicht hängen bleibt!`);
+                return;
+            }
+
+            // 3. Freien Gerätespeicher (Storage Quota) prüfen
+            if (navigator.storage && navigator.storage.estimate) {
+                try {
+                    const est = await navigator.storage.estimate();
+                    if (est.quota && est.usage && (est.usage / est.quota) > 0.88) {
+                        showMemorySpeechBubble('Der Gerätespeicher wird knapp! Sichere Lieblingsbilder mit <b>💾</b> auf die Synology oder tippe auf <b>Aufräumen</b>.');
+                    }
+                } catch (_) {}
+            }
+        }
+
+        setTimeout(checkMemoryPressure, 4000);
+        setInterval(checkMemoryPressure, 25000);
+    })();
 
     // =========================================================================
     // 6. 🖼️ BILD-LIGHTBOX MIT ZOOM, GALERIE & KI-STUDIO-ÜBERGABE

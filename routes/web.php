@@ -55,6 +55,7 @@ Route::middleware('auth')->group(function () {
     Route::put('/messages/{message}', [ChatController::class, 'update'])->name('messages.update');
     Route::post('/messages/{message}/react', [ChatController::class, 'react'])->name('messages.react');
     Route::post('/messages/{message}/forward', [ChatController::class, 'forward'])->name('messages.forward');
+    Route::post('/messages/{message}/synology', [ChatController::class, 'archiveToSynology'])->name('messages.synology');
     Route::post('/chats/mark-all-read', [ChatController::class, 'markAllAsRead'])->name('chats.markAllRead');
     Route::post('/chats/fix-spelling', [ChatController::class, 'fixSpelling'])->name('chats.fixSpelling');
     Route::post('/ai-image/generate', [ChatController::class, 'generateAiImage'])->name('chats.aiImage');

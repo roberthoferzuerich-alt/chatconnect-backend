@@ -296,8 +296,9 @@ class CopilotService
                     $banana = self::generateImageWithNanoBanana($styledPrompt, $aspectRatio, $seedBase64, $seedMime);
 
                     if ($banana !== null && !empty($banana['bytes'])) {
-                        $relPath = 'messages/banana_' . Str::random(24) . '.' . $banana['ext'];
-                        Storage::disk('public')->put($relPath, $banana['bytes']);
+                        $optimized = self::optimizeImageForWeb($banana['bytes'], $banana['ext'], $isColoring);
+                        $relPath = 'messages/banana_' . Str::random(24) . '.' . $optimized['ext'];
+                        Storage::disk('public')->put($relPath, $optimized['bytes']);
                         $replyImagePath = $relPath;
                         if ($isColoring) {
                             $formatLabel = match ($aspectRatio) {
@@ -935,6 +936,63 @@ class CopilotService
         }
 
         return "Create a high-quality, detailed, visually stunning image for: {$msg}";
+    }
+
+    /**
+     * Optimiert generierte KI-Bilder automatisch in ein web-konformes,
+     * RAM-schonendes Format (max. 1200px, WebP/JPEG), damit Tablets nicht einfrieren.
+     *
+     * @return array{bytes: string, ext: string}
+     */
+    protected static function optimizeImageForWeb(string $rawBytes, string $fallbackExt, bool $isColoring = false): array
+    {
+        if (!function_exists('imagecreatefromstring')) {
+            return ['bytes' => $rawBytes, 'ext' => $fallbackExt];
+        }
+
+        try {
+            $src = @imagecreatefromstring($rawBytes);
+            if (!$src) {
+                return ['bytes' => $rawBytes, 'ext' => $fallbackExt];
+            }
+
+            $origW = imagesx($src);
+            $origH = imagesy($src);
+            $maxDim = $isColoring ? 1280 : 1080;
+
+            $targetImg = $src;
+            if ($origW > $maxDim || $origH > $maxDim) {
+                $scale = min($maxDim / max(1, $origW), $maxDim / max(1, $origH));
+                $newW = max(1, (int) round($origW * $scale));
+                $newH = max(1, (int) round($origH * $scale));
+                $resized = imagecreatetruecolor($newW, $newH);
+                $white = imagecolorallocate($resized, 255, 255, 255);
+                imagefill($resized, 0, 0, $white);
+                imagecopyresampled($resized, $src, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
+                imagedestroy($src);
+                $targetImg = $resized;
+            }
+
+            ob_start();
+            $outExt = 'jpg';
+            if (function_exists('imagewebp')) {
+                imagewebp($targetImg, null, $isColoring ? 84 : 80);
+                $outExt = 'webp';
+            } else {
+                imagejpeg($targetImg, null, $isColoring ? 86 : 82);
+                $outExt = 'jpg';
+            }
+            $outBytes = ob_get_clean();
+            imagedestroy($targetImg);
+
+            if (is_string($outBytes) && strlen($outBytes) > 0 && strlen($outBytes) < strlen($rawBytes)) {
+                return ['bytes' => $outBytes, 'ext' => $outExt];
+            }
+        } catch (\Throwable $e) {
+            Log::info('Beifahrer Web-Bildoptimierung übersprungen: ' . $e->getMessage());
+        }
+
+        return ['bytes' => $rawBytes, 'ext' => $fallbackExt];
     }
 
     /**
