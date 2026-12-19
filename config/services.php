@@ -56,4 +56,10 @@ return [
         'tts_voice' => env('OPENAI_TTS_VOICE', 'nova'),
     ],
 
+    'synology' => [
+        'mount_path' => env('SYNOLOGY_MOUNT_PATH', '/mnt/synology/photo/ChatConnect'),
+        'sub_path' => env('SYNOLOGY_SUB_PATH', ''),
+        'mode' => env('SYNOLOGY_MOVE_MODE', 'copy'),
+    ],
+
 ];

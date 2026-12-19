@@ -296,10 +296,12 @@ class CopilotService
                     $banana = self::generateImageWithNanoBanana($styledPrompt, $aspectRatio, $seedBase64, $seedMime);
 
                     if ($banana !== null && !empty($banana['bytes'])) {
-                        $optimized = self::optimizeImageForWeb($banana['bytes'], $banana['ext'], $isColoring);
-                        $relPath = 'messages/banana_' . Str::random(24) . '.' . $optimized['ext'];
-                        Storage::disk('public')->put($relPath, $optimized['bytes']);
-                        $replyImagePath = $relPath;
+                        $replyImagePath = self::storeGeneratedImageWithOriginal(
+                            $banana['bytes'],
+                            $banana['ext'],
+                            $isColoring,
+                            'banana'
+                        );
                         if ($isColoring) {
                             $formatLabel = match ($aspectRatio) {
                                 '4:3' => 'Querformat 4:3',
@@ -327,6 +329,12 @@ class CopilotService
 
             if (!$replyText) {
                 $replyText = "Bin da, {$userName}! Ich habe dich gehört. Wie kann ich dir am besten unter die Arme greifen?";
+            }
+
+            // Externe Markdown-Bilder (z. B. Pollinations.ai) lokal webkonform im Beifahrer speichern
+            // und zusätzlich die Originalgröße für den späteren Synology-Export vorhalten.
+            if (str_contains($replyText, '![') && str_contains($replyText, 'http')) {
+                $replyText = self::localizeMarkdownImages($replyText, self::isColoringPageRequest($rawContent));
             }
 
             // Wenn der Nutzer eine Sprachnachricht gesendet oder ausdrücklich um Sprache gebeten hat,
@@ -993,6 +1001,103 @@ class CopilotService
         }
 
         return ['bytes' => $rawBytes, 'ext' => $fallbackExt];
+    }
+
+    /**
+     * Speichert ein generiertes Beifahrer-Bild doppelt:
+     * 1) Webkonform & RAM-schonend im öffentlichen Chat-Storage (`public`: `messages/<base>.<webExt>`),
+     * 2) Unverändert in Originalgröße im privaten Storage (`local`: `originals/<base>.<origExt>`)
+     *    für den späteren Export auf die Synology NAS.
+     */
+    protected static function storeGeneratedImageWithOriginal(
+        string $rawBytes,
+        string $origExt,
+        bool $isColoring = false,
+        string $prefix = 'banana'
+    ): string {
+        $safeOrigExt = strtolower(trim($origExt, '. '));
+        if (!in_array($safeOrigExt, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
+            $safeOrigExt = 'png';
+        }
+
+        $baseName = $prefix . '_' . Str::random(24);
+
+        // 1. Originalgröße unverändert im privaten Storage für Synology-Archivierung ablegen
+        try {
+            Storage::disk('local')->put("originals/{$baseName}.{$safeOrigExt}", $rawBytes);
+        } catch (\Throwable $e) {
+            Log::warning('Beifahrer Originalbild konnte nicht gespeichert werden: ' . $e->getMessage());
+        }
+
+        // 2. Webkonforme Version für schnelle, RAM-schonende Anzeige im Beifahrer-Chat erzeugen
+        $optimized = self::optimizeImageForWeb($rawBytes, $safeOrigExt, $isColoring);
+        $webRelPath = "messages/{$baseName}.{$optimized['ext']}";
+        Storage::disk('public')->put($webRelPath, $optimized['bytes']);
+
+        return $webRelPath;
+    }
+
+    /**
+     * Lädt externe Markdown-Bilder (z. B. Pollinations.ai) herunter, speichert sie
+     * webkonform lokal im Beifahrer-Storage (plus Originalgröße für Synology) und
+     * ersetzt die externen URLs im Antworttext durch den lokalen `/storage/...`-Pfad.
+     */
+    protected static function localizeMarkdownImages(string $replyText, bool $isColoring = false): string
+    {
+        if (!preg_match_all('/!\[([^\]]*)\]\((https?:\/\/[^\s\)]+)\)/i', $replyText, $matches, PREG_SET_ORDER)) {
+            return $replyText;
+        }
+
+        $replacedMap = [];
+
+        foreach ($matches as $match) {
+            $externalUrl = $match[2];
+            if (isset($replacedMap[$externalUrl])) {
+                continue;
+            }
+
+            try {
+                $response = Http::timeout(25)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ChatConnectAI/2.0',
+                        'Accept' => 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+                    ])
+                    ->get($externalUrl);
+
+                if (!$response->successful()) {
+                    continue;
+                }
+
+                $rawBytes = $response->body();
+                if (!is_string($rawBytes) || strlen($rawBytes) < 1024) {
+                    continue;
+                }
+
+                $mime = strtolower((string) ($response->header('Content-Type') ?? ''));
+                if ($mime !== '' && !str_contains($mime, 'image/') && !str_contains($mime, 'octet-stream')) {
+                    continue;
+                }
+
+                $origExt = match (true) {
+                    str_contains($mime, 'png') => 'png',
+                    str_contains($mime, 'webp') => 'webp',
+                    str_contains($mime, 'gif') => 'gif',
+                    default => 'jpg',
+                };
+
+                $webRelPath = self::storeGeneratedImageWithOriginal($rawBytes, $origExt, $isColoring, 'beifahrer');
+                $localUrl = '/storage/' . ltrim($webRelPath, '/');
+                $replacedMap[$externalUrl] = $localUrl;
+            } catch (\Throwable $e) {
+                Log::info('Beifahrer externes Markdown-Bild konnte nicht lokalisiert werden: ' . $e->getMessage());
+            }
+        }
+
+        foreach ($replacedMap as $externalUrl => $localUrl) {
+            $replyText = str_replace($externalUrl, $localUrl, $replyText);
+        }
+
+        return $replyText;
     }
 
     /**
