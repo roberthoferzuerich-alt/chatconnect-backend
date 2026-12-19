@@ -877,8 +877,8 @@ class CopilotService
     {
         return (bool) (
             self::isColoringPageRequest($msg) ||
-            preg_match('/\b(mal|male|zeichne|zeichnest|erstell|erstelle|generier|generiere|zaubere|banana)\b.*\b(bild|grafik|zeichnung|foto|malvorlage|illustration|avatar|poster|skizze|ausmalbild)\b/iu', $msg) ||
-            preg_match('/\b(bild|malvorlage|ausmalbild|zeichnung|illustration)\s+(?:von|vom|über|zu)\b/iu', $msg) ||
+            preg_match('/\b(mal|male|zeichne|zeichnest|erstell|erstelle|generier|generiere|zaubere|mach|mache|zeig|zeige|banana)\b.*\b(bild|grafik|zeichnung|foto|malvorlage|illustration|avatar|poster|skizze|ausmalbild)\b/iu', $msg) ||
+            preg_match('/\b(bild|foto|malvorlage|ausmalbild|zeichnung|illustration)\s+(?:von|vom|über|zu)\b/iu', $msg) ||
             preg_match('/\b(mal|male|zeichne)\s+(?:mir\s+)?(?:ein|eine|einen|etwas)\b/iu', $msg) ||
             preg_match('/\b(kannst du|könntest du)\b.*\b(malen|zeichnen|illustrieren)\b/iu', $msg)
         );
@@ -1057,14 +1057,32 @@ class CopilotService
             }
 
             try {
-                $response = Http::timeout(25)
-                    ->withHeaders([
-                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ChatConnectAI/2.0',
-                        'Accept' => 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-                    ])
-                    ->get($externalUrl);
+                // Bei Pollinations.ai bevorzugt HD-Auflösung (1536x1536, model=flux) laden,
+                // damit auf der Synology eine echte hochauflösende Originaldatei landet.
+                $urlsToTry = [$externalUrl];
+                if (str_contains(strtolower($externalUrl), 'pollinations.ai/prompt/')) {
+                    $hdUrl = self::upgradePollinationsUrlToHd($externalUrl);
+                    if ($hdUrl !== $externalUrl) {
+                        $urlsToTry = [$hdUrl, $externalUrl];
+                    }
+                }
 
-                if (!$response->successful()) {
+                $response = null;
+                foreach ($urlsToTry as $tryUrl) {
+                    $candidate = Http::timeout(35)
+                        ->withHeaders([
+                            'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ChatConnectAI/2.0',
+                            'Accept' => 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+                        ])
+                        ->get($tryUrl);
+
+                    if ($candidate->successful() && strlen($candidate->body()) >= 1024) {
+                        $response = $candidate;
+                        break;
+                    }
+                }
+
+                if (!$response) {
                     continue;
                 }
 
@@ -1098,6 +1116,36 @@ class CopilotService
         }
 
         return $replyText;
+    }
+
+    /**
+     * Erhöht Pollinations.ai-URLs auf HD-Auflösung (1536x1536) und `model=flux`,
+     * damit statt 768px-Standardbildern echte HD-Originale für die Synology entstehen.
+     */
+    protected static function upgradePollinationsUrlToHd(string $url): string
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host']) || empty($parts['path'])) {
+            return $url;
+        }
+
+        $query = [];
+        if (!empty($parts['query'])) {
+            parse_str($parts['query'], $query);
+        }
+
+        $w = isset($query['width']) ? (int) $query['width'] : 0;
+        $h = isset($query['height']) ? (int) $query['height'] : 0;
+        if ($w < 1536 && $h < 1536) {
+            $query['width'] = 1536;
+            $query['height'] = 1536;
+        }
+        if (empty($query['model'])) {
+            $query['model'] = 'flux';
+        }
+        $query['nologo'] = 'true';
+
+        return $parts['scheme'] . '://' . $parts['host'] . $parts['path'] . '?' . http_build_query($query);
     }
 
     /**
@@ -1380,7 +1428,7 @@ class CopilotService
     {
         $imageRule = "\n\n- BILDER, GRAFIKEN & MALVORLAGEN GENERIEREN:\n"
             . "Wenn der Nutzer ein Bild, eine Grafik, eine Zeichnung oder Malvorlage wünscht (z.B. 'Mal mir...', 'Zeichne...', 'Erstelle ein Bild von...', 'Malvorlage für...'), bette IMMER ein Markdown-Bild mit Pollinations.ai ein:\n"
-            . "Format: ![Titel](https://image.pollinations.ai/prompt/<ENGLISCHE_BESCHREIBUNG_URL_ENCODED>?width=1024&height=1024&nologo=true&seed=<ZUFALLSZAHL>)\n"
+            . "Format: ![Titel](https://image.pollinations.ai/prompt/<ENGLISCHE_BESCHREIBUNG_URL_ENCODED>?width=1536&height=1536&model=flux&nologo=true&seed=<ZUFALLSZAHL>)\n"
             . "- Übersetze und bereichere die Beschreibung auf Englisch (z.B. für 'ein kleines Kätzchen': 'cute fluffy kitten playing with wool, vibrant storybook style').\n"
             . "- Für Malvorlagen/Ausmalbilder (Jil/Zoe): 'coloring page for kids, clean black and white line art, bold outlines, coloring book style, no shading, pure white background'.\n"
             . "- Für Minecraft (Leon): 'official Minecraft video game art style, vibrant 3D voxel blocks, cubic world'.\n"
@@ -1473,7 +1521,7 @@ class CopilotService
         }
 
         $encoded = rawurlencode($fullPrompt);
-        $imageUrl = "https://image.pollinations.ai/prompt/{$encoded}?width=1024&height=1024&nologo=true&seed={$seed}";
+        $imageUrl = "https://image.pollinations.ai/prompt/{$encoded}?width=1536&height=1536&model=flux&nologo=true&seed={$seed}";
 
         return "{$intro}\n\n"
             . "![{$title}]({$imageUrl})\n\n"
