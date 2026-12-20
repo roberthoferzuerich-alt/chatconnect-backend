@@ -58,7 +58,7 @@ class MessageController extends Controller
 
         $audioPath = null;
         if ($request->hasFile('audio')) {
-            $audioPath = $request->file('audio')->store('audio_messages', 'public');
+            $audioPath = \App\Services\CopilotService::storeAudioFile($request->file('audio'));
         }
 
         $filePath = null;

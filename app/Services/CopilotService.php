@@ -717,13 +717,13 @@ class CopilotService
                                 $wavBytes = self::wrapPcmInWav($rawBytes, $sampleRate, 1, 16);
                                 $relPath = 'audio_messages/beifahrer_' . Str::random(24) . '.wav';
                                 Storage::disk('public')->put($relPath, $wavBytes);
-                                return $relPath;
+                                return self::convertAudioForIosIfPossible($relPath, 'mp3');
                             }
 
                             $ext = str_contains($mimeType, 'mpeg') || str_contains($mimeType, 'mp3') ? 'mp3' : 'wav';
                             $relPath = 'audio_messages/beifahrer_' . Str::random(24) . '.' . $ext;
                             Storage::disk('public')->put($relPath, $rawBytes);
-                            return $relPath;
+                            return $ext === 'wav' ? self::convertAudioForIosIfPossible($relPath, 'mp3') : $relPath;
                         }
                     }
                 } else {
@@ -814,6 +814,92 @@ class CopilotService
         );
 
         return $header . $pcmData;
+    }
+
+    /**
+     * Speichert eine hochgeladene Sprachnachricht mit sauberer Dateiendung (verhindert .bin bei iOS)
+     * und konvertiert .webm/.ogg bei vorhandenem ffmpeg automatisch in iOS-kompatibles .m4a.
+     */
+    public static function storeAudioFile(\Illuminate\Http\UploadedFile $audioFile): string
+    {
+        $origExt = strtolower((string) $audioFile->getClientOriginalExtension());
+        $mime = strtolower((string) ($audioFile->getClientMimeType() ?: $audioFile->getMimeType() ?: ''));
+
+        $allowedExts = ['m4a', 'mp4', 'mp3', 'wav', 'aac', 'ogg', 'webm', '3gp'];
+        if (!in_array($origExt, $allowedExts, true)) {
+            if (str_contains($mime, 'mp4') || str_contains($mime, 'm4a') || str_contains($mime, 'aac')) {
+                $origExt = 'm4a';
+            } elseif (str_contains($mime, 'mpeg') || str_contains($mime, 'mp3')) {
+                $origExt = 'mp3';
+            } elseif (str_contains($mime, 'wav')) {
+                $origExt = 'wav';
+            } elseif (str_contains($mime, 'ogg')) {
+                $origExt = 'ogg';
+            } elseif (str_contains($mime, 'webm')) {
+                $origExt = 'webm';
+            } else {
+                $origExt = 'm4a';
+            }
+        }
+
+        $storedName = Str::random(40) . '.' . $origExt;
+        $relPath = $audioFile->storeAs('audio_messages', $storedName, 'public');
+
+        if (in_array($origExt, ['webm', 'ogg'], true)) {
+            return self::convertAudioForIosIfPossible($relPath, 'm4a');
+        }
+
+        return $relPath;
+    }
+
+    /**
+     * Konvertiert eine Audiodatei per ffmpeg in ein iOS-freundliches Format (m4a/mp3),
+     * sofern ffmpeg auf dem Server installiert ist. Ansonsten bleibt die Originaldatei bestehen.
+     */
+    protected static function convertAudioForIosIfPossible(string $relPath, string $targetExt = 'm4a'): string
+    {
+        try {
+            if (!function_exists('exec') || !Storage::disk('public')->exists($relPath)) {
+                return $relPath;
+            }
+
+            $ffmpegCheck = [];
+            $checkCode = 1;
+            $whichCmd = PHP_OS_FAMILY === 'Windows' ? 'where ffmpeg 2>NUL' : 'command -v ffmpeg 2>/dev/null';
+            @exec($whichCmd, $ffmpegCheck, $checkCode);
+            if ($checkCode !== 0 || empty($ffmpegCheck)) {
+                return $relPath;
+            }
+
+            $inputFull = Storage::disk('public')->path($relPath);
+            $newRelPath = preg_replace('/\.[^.]+$/', '.' . $targetExt, $relPath);
+            if (!$newRelPath || $newRelPath === $relPath) {
+                return $relPath;
+            }
+            $outputFull = Storage::disk('public')->path($newRelPath);
+
+            $codecArgs = $targetExt === 'mp3'
+                ? '-c:a libmp3lame -b:a 96k -ar 24000 -ac 1'
+                : '-c:a aac -b:a 96k -movflags +faststart';
+
+            $cmd = 'ffmpeg -y -i ' . escapeshellarg($inputFull) . ' -vn ' . $codecArgs . ' ' . escapeshellarg($outputFull) . ' 2>&1';
+            $out = [];
+            $exitCode = 1;
+            @exec($cmd, $out, $exitCode);
+
+            if ($exitCode === 0 && file_exists($outputFull) && filesize($outputFull) > 256) {
+                @unlink($inputFull);
+                return $newRelPath;
+            }
+
+            if (file_exists($outputFull)) {
+                @unlink($outputFull);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Audio iOS-Konvertierung übersprungen: ' . $e->getMessage());
+        }
+
+        return $relPath;
     }
 
     /**

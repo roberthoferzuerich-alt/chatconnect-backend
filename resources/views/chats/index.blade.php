@@ -814,7 +814,7 @@
                                             </div>
                                         </div>
                                         <button type="button" class="cc-audio-speed-btn px-1.5 py-0.5 rounded text-[10px] font-bold text-gray-600 bg-black/5 hover:bg-black/10 transition cursor-pointer select-none" onclick="toggleCcAudioSpeed(this)">1x</button>
-                                        <audio preload="metadata" src="{{ $audioSrc }}" class="hidden" ontimeupdate="updateCcAudioProgress(this)" onloadedmetadata="initCcAudioDuration(this)" ondurationchange="initCcAudioDuration(this)" onended="onCcAudioEnded(this)" onerror="onCcAudioError(this)"></audio>
+                                        <audio playsinline webkit-playsinline preload="metadata" src="{{ $audioSrc }}" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;" ontimeupdate="updateCcAudioProgress(this)" onloadedmetadata="initCcAudioDuration(this)" ondurationchange="initCcAudioDuration(this)" onended="onCcAudioEnded(this)" onerror="onCcAudioError(this)"></audio>
                                     </div>
                                 @endif
 
@@ -2309,12 +2309,25 @@
         container.scrollTop = container.scrollHeight;
     }
 
+    // --- GEMEINSAMER AUDIOCONTEXT (wichtig für iOS Safari: max. 4-6 Instanzen erlaubt!) ---
+    let ccSharedAudioCtx = null;
+    function getSharedAudioContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!ccSharedAudioCtx || ccSharedAudioCtx.state === 'closed') {
+            ccSharedAudioCtx = new AudioCtx();
+        }
+        if (ccSharedAudioCtx.state === 'suspended') {
+            ccSharedAudioCtx.resume().catch(() => {});
+        }
+        return ccSharedAudioCtx;
+    }
+
     // --- BENACHRICHTIGUNGSTON (Pling) ---
     function playNotificationSound() {
         try {
-            const AudioContext = window.AudioContext || window.webkitAudioContext;
-            if (!AudioContext) return;
-            const ctx = new AudioContext();
+            const ctx = getSharedAudioContext();
+            if (!ctx) return;
             const now = ctx.currentTime;
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -2337,7 +2350,90 @@
         }
     }
 
-    // --- CUSTOM AUDIO PLAYER FÜR SPRACHNACHRICHTEN ---
+    // --- CUSTOM AUDIO PLAYER FÜR SPRACHNACHRICHTEN (iOS Safari + Web Audio Fallback) ---
+    let ccWebAudioFallbackSource = null;
+    let ccWebAudioFallbackPlayer = null;
+    let ccWebAudioFallbackTimer = null;
+
+    function stopCcWebAudioFallback() {
+        if (ccWebAudioFallbackTimer) {
+            clearInterval(ccWebAudioFallbackTimer);
+            ccWebAudioFallbackTimer = null;
+        }
+        if (ccWebAudioFallbackSource) {
+            try { ccWebAudioFallbackSource.stop(); } catch (_) {}
+            ccWebAudioFallbackSource = null;
+        }
+        if (ccWebAudioFallbackPlayer) {
+            ccWebAudioFallbackPlayer.querySelector('.cc-play-icon')?.classList.remove('hidden');
+            ccWebAudioFallbackPlayer.querySelector('.cc-pause-icon')?.classList.add('hidden');
+            ccWebAudioFallbackPlayer = null;
+        }
+    }
+
+    function playCcAudioWithWebAudioFallback(audio, player) {
+        const ctx = getSharedAudioContext();
+        if (!ctx || !audio.src) {
+            if (typeof ccShowToast === 'function') {
+                ccShowToast('🔇 Ton konnte auf diesem Gerät nicht abgespielt werden (Stummschalter prüfen).');
+            }
+            return;
+        }
+
+        const durationSpan = player.querySelector('.cc-audio-duration');
+        const currentSpan = player.querySelector('.cc-audio-current');
+        const slider = player.querySelector('.cc-audio-slider');
+        if (durationSpan) durationSpan.textContent = 'Lädt...';
+
+        fetch(audio.src, { credentials: 'same-origin' })
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.arrayBuffer();
+            })
+            .then(buf => ctx.decodeAudioData(buf.slice(0)))
+            .then(decoded => {
+                stopCcWebAudioFallback();
+                const srcNode = ctx.createBufferSource();
+                srcNode.buffer = decoded;
+                srcNode.playbackRate.value = audio.playbackRate || 1;
+                srcNode.connect(ctx.destination);
+
+                const totalDur = decoded.duration || 0;
+                if (durationSpan && totalDur > 0) {
+                    durationSpan.textContent = formatCcAudioTime(totalDur);
+                }
+
+                const startedAt = ctx.currentTime;
+                ccWebAudioFallbackSource = srcNode;
+                ccWebAudioFallbackPlayer = player;
+                player.querySelector('.cc-play-icon')?.classList.add('hidden');
+                player.querySelector('.cc-pause-icon')?.classList.remove('hidden');
+
+                srcNode.onended = function() {
+                    if (ccWebAudioFallbackSource === srcNode) {
+                        stopCcWebAudioFallback();
+                        if (slider) slider.value = 0;
+                        if (currentSpan) currentSpan.textContent = '0:00';
+                    }
+                };
+
+                ccWebAudioFallbackTimer = setInterval(() => {
+                    const elapsed = (ctx.currentTime - startedAt) * (audio.playbackRate || 1);
+                    if (currentSpan) currentSpan.textContent = formatCcAudioTime(Math.min(elapsed, totalDur));
+                    if (slider && totalDur > 0) slider.value = Math.min(100, (elapsed / totalDur) * 100);
+                }, 150);
+
+                srcNode.start(0);
+            })
+            .catch(err => {
+                console.warn('Web Audio Fallback fehlgeschlagen:', err);
+                if (durationSpan) durationSpan.textContent = 'Format';
+                if (typeof ccShowToast === 'function') {
+                    ccShowToast('🔇 Diese ältere Aufnahme konnte auf iOS nicht abgespielt werden. Neue Aufnahmen sind iPhone-kompatibel!');
+                }
+            });
+    }
+
     function formatCcAudioTime(seconds) {
         if (isNaN(seconds) || !isFinite(seconds) || seconds < 0) return '0:00';
         const mins = Math.floor(seconds / 60);
@@ -2350,6 +2446,16 @@
         if (!player) return;
         const audio = player.querySelector('audio');
         if (!audio) return;
+
+        // Falls gerade der Web-Audio-Fallback für diesen Player läuft -> stoppen
+        if (ccWebAudioFallbackPlayer === player) {
+            stopCcWebAudioFallback();
+            return;
+        }
+        stopCcWebAudioFallback();
+
+        // Gemeinsamen AudioContext im User-Klick entsperren (wichtig für iOS Safari)
+        getSharedAudioContext();
 
         if (audio.paused) {
             // Alle anderen laufenden Audios anhalten
@@ -2364,12 +2470,25 @@
                 }
             });
 
-            audio.play().then(() => {
+            audio.muted = false;
+            audio.volume = 1.0;
+            if (audio.readyState === 0) {
+                audio.load();
+            }
+
+            const playPromise = audio.play();
+            if (playPromise && typeof playPromise.then === 'function') {
+                playPromise.then(() => {
+                    player.querySelector('.cc-play-icon')?.classList.add('hidden');
+                    player.querySelector('.cc-pause-icon')?.classList.remove('hidden');
+                }).catch(err => {
+                    console.warn('Audio play error, probiere iOS WebAudio Fallback:', err);
+                    playCcAudioWithWebAudioFallback(audio, player);
+                });
+            } else {
                 player.querySelector('.cc-play-icon')?.classList.add('hidden');
                 player.querySelector('.cc-pause-icon')?.classList.remove('hidden');
-            }).catch(err => {
-                console.warn('Audio play error:', err);
-            });
+            }
         } else {
             audio.pause();
             player.querySelector('.cc-play-icon')?.classList.remove('hidden');
@@ -2460,9 +2579,8 @@
 
     function playRecordingTone(isStart) {
         try {
-            const AudioContext = window.AudioContext || window.webkitAudioContext;
-            if (!AudioContext) return;
-            const ctx = new AudioContext();
+            const ctx = getSharedAudioContext();
+            if (!ctx) return;
             const now = ctx.currentTime;
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -2492,30 +2610,40 @@
         try {
             audioChunks = [];
             recordingSeconds = 0;
+
+            const isAppleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
             
-            // Mikrofon ohne aggressives Auto-Gain / Filter anfordern, damit die Lautstärke konstant bleibt
-            try {
-                audioStream = await navigator.mediaDevices.getUserMedia({
-                    audio: {
-                        echoCancellation: false,
-                        noiseSuppression: false,
-                        autoGainControl: false
-                    }
-                });
-            } catch (constraintErr) {
-                console.warn('Erweiterte Audio-Constraints fehlgeschlagen, nutze Standard:', constraintErr);
+            // Auf iOS/Safari Standard-Audio nutzen (verhindert stumme/kaputte Aufnahmen);
+            // auf anderen Systemen ohne aggressives Auto-Gain anfordern
+            if (isAppleMobile) {
                 audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } else {
+                try {
+                    audioStream = await navigator.mediaDevices.getUserMedia({
+                        audio: {
+                            echoCancellation: false,
+                            noiseSuppression: false,
+                            autoGainControl: false
+                        }
+                    });
+                } catch (constraintErr) {
+                    console.warn('Erweiterte Audio-Constraints fehlgeschlagen, nutze Standard:', constraintErr);
+                    audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                }
             }
             
-            // Geeigneten Mime-Type ermitteln
+            // Geeigneten Mime-Type ermitteln: audio/mp4 (AAC) bevorzugen für 100% iPhone-Kompatibilität!
             let options = {};
-            if (window.MediaRecorder) {
-                if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+            if (window.MediaRecorder && typeof MediaRecorder.isTypeSupported === 'function') {
+                if (MediaRecorder.isTypeSupported('audio/mp4')) {
+                    options = { mimeType: 'audio/mp4' };
+                } else if (MediaRecorder.isTypeSupported('audio/mp4;codecs=mp4a.40.2')) {
+                    options = { mimeType: 'audio/mp4;codecs=mp4a.40.2' };
+                } else if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
                     options = { mimeType: 'audio/webm;codecs=opus' };
                 } else if (MediaRecorder.isTypeSupported('audio/webm')) {
                     options = { mimeType: 'audio/webm' };
-                } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
-                    options = { mimeType: 'audio/mp4' };
                 } else if (MediaRecorder.isTypeSupported('audio/ogg')) {
                     options = { mimeType: 'audio/ogg' };
                 }
@@ -2534,7 +2662,12 @@
                 }
             };
 
-            mediaRecorder.start(250); // Alle 250ms Daten sammeln
+            // WICHTIG für iOS Safari: ohne timeslice starten, da start(250) auf iOS oft defekte/stumme MP4-Chunks erzeugt!
+            if (isAppleMobile || (mediaRecorder.mimeType && mediaRecorder.mimeType.includes('mp4'))) {
+                mediaRecorder.start();
+            } else {
+                mediaRecorder.start(250);
+            }
 
             // Kurzer Start-Ton
             playRecordingTone(true);
@@ -2868,7 +3001,7 @@
                         </div>
                     </div>
                     <button type="button" class="cc-audio-speed-btn px-1.5 py-0.5 rounded text-[10px] font-bold text-gray-600 bg-black/5 hover:bg-black/10 transition cursor-pointer select-none" onclick="toggleCcAudioSpeed(this)">1x</button>
-                    <audio preload="metadata" src="${msg.audio_url}" class="hidden" ontimeupdate="updateCcAudioProgress(this)" onloadedmetadata="initCcAudioDuration(this)" ondurationchange="initCcAudioDuration(this)" onended="onCcAudioEnded(this)" onerror="onCcAudioError(this)"></audio>
+                    <audio playsinline webkit-playsinline preload="metadata" src="${msg.audio_url}" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;" ontimeupdate="updateCcAudioProgress(this)" onloadedmetadata="initCcAudioDuration(this)" ondurationchange="initCcAudioDuration(this)" onended="onCcAudioEnded(this)" onerror="onCcAudioError(this)"></audio>
                 </div>
             `;
         }
