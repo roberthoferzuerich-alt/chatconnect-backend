@@ -957,10 +957,24 @@ class CopilotService
     }
 
     /**
+     * Prüft, ob eine Nachricht eine Geschichte / Gute-Nacht-Geschichte / ein Märchen anfordert.
+     */
+    public static function isStoryRequest(string $msg): bool
+    {
+        return (bool) preg_match('/\b(geschichte|gute[\s-]?nacht[\s-]?geschichte|gutenachtgeschichte|einschlafgeschichte|vorlesegeschichte|abenteuergeschichte|märchen|story|kurzgeschichte)\b/iu', $msg);
+    }
+
+    /**
      * Prüft, ob eine Nachricht ein Bild-, Grafik- oder Malvorlagen-Wunsch ist.
      */
     public static function isImageRequest(string $msg): bool
     {
+        // Geschichten mit Bildern sollen als komplette Markdown-Geschichte inkl. Illustrationen
+        // generiert werden und nicht in den Einzelbild-Modus abbiegen.
+        if (self::isStoryRequest($msg)) {
+            return false;
+        }
+
         return (bool) (
             self::isColoringPageRequest($msg) ||
             preg_match('/\b(mal|male|zeichne|zeichnest|erstell|erstelle|generier|generiere|zaubere|mach|mache|zeig|zeige|banana)\b.*\b(bild|grafik|zeichnung|foto|malvorlage|illustration|avatar|poster|skizze|ausmalbild)\b/iu', $msg) ||
@@ -1518,6 +1532,8 @@ class CopilotService
             . "- Übersetze und bereichere die Beschreibung auf Englisch (z.B. für 'ein kleines Kätzchen': 'cute fluffy kitten playing with wool, vibrant storybook style').\n"
             . "- Für Malvorlagen/Ausmalbilder (Jil/Zoe): 'coloring page for kids, clean black and white line art, bold outlines, coloring book style, no shading, pure white background'.\n"
             . "- Für Minecraft (Leon): 'official Minecraft video game art style, vibrant 3D voxel blocks, cubic world'.\n"
+            . "- GESCHICHTEN & MÄRCHEN MIT BILDERN (DRUCKFERTIG IN MARKDOWN):\n"
+            . "Wenn der Nutzer eine Geschichte, Gute-Nacht-Geschichte oder ein Märchen wünscht (besonders mit Bildern), strukturiere sie IMMER in sauberem Markdown mit Haupttitel (`# Titel`) und 2 bis 3 Kapiteln (`## Kapitel ...`) und bette nach jedem Kapitel eine passende, warme Kinderbuch-Illustration im Format ![Bildtitel](https://image.pollinations.ai/prompt/<ENGLISCHE_SZENENBESCHREIBUNG_URL_ENCODED>,%20warm%20cozy%20watercolor%20children%20storybook%20illustration,%20no%20text?width=1024&height=768&model=flux&nologo=true&seed=<ZUFALLSZAHL>) ein, damit sie direkt schön formatiert ausgedruckt werden kann.\n"
             . "- Bette das Bild direkt per Markdown ein und schreibe einen kurzen, herzlichen Begleittext dazu.";
 
         $profile['system_prompt'] .= $imageRule;
