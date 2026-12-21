@@ -422,7 +422,7 @@
                             <span>🚗 Beifahrer (KI) &amp; Zauberstab ✨</span>
                         </h3>
                         <p class="text-xs text-emerald-900">
-                            Aufmerksamer Partner für alle: Minecraft &amp; Roblox für <strong>Leon</strong>, Java/JS-Code für <strong>Dario</strong>, Zeichnen &amp; Basteln für <strong>Jil</strong>, bunte Mal-Ideen für <strong>Zoe</strong> und 3D/Pi für <strong>Robert</strong>. Der <strong>Zauberstab (`✨`)</strong> am Eingabefeld korrigiert Kindertexte automatisch fehlerfrei.
+                            Aufmerksamer Partner für alle: Minecraft &amp; Roblox für <strong>Leon</strong>, Java/JS-Code für <strong>Dario</strong>, Zeichnen &amp; Basteln für <strong>Jil</strong>, bunte Mal-Ideen für <strong>Zoe</strong> und 3D/Pi für <strong>Robert</strong>. Kompetenzen u.&nbsp;a.: <strong>Freizeitvorschläge (Rapperswil/Uzwil) inkl. Live-Wetter</strong>, <strong>Lern-Coach</strong>, <strong>Bastel-/Rezept-Projekte</strong>, <strong>Spiele-Challenges</strong>, <strong>Packlisten</strong>, <strong>ÖV-/Auto-Tipps</strong>, <strong>Erinnerungen/Merkliste</strong> (<em>„Merk dir: …“</em>), Sprachnachrichten, Geschichten &amp; Weiterleiten. Der <strong>Zauberstab (`✨`)</strong> korrigiert Kindertexte automatisch fehlerfrei.
                         </p>
                     </div>
                     <div class="bg-teal-50 p-4 rounded-xl border border-teal-200 shadow-xs space-y-2">

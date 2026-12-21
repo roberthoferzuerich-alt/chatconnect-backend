@@ -267,6 +267,14 @@ class CopilotService
                 }
             }
 
+            // Familien-Erinnerungen & Merkliste per Zuruf (z. B. "Merk dir: ...", "Meine Erinnerungen", "Erledigt 1")
+            if ($replyText === '' && !$hasAudio && $rawContent !== '' && $sender) {
+                $reminderReply = CopilotReminderService::handleReminderMessage($sender, $rawContent);
+                if ($reminderReply !== null) {
+                    $replyText = $reminderReply;
+                }
+            }
+
             // Direkte Nano-Banana-Bildgenerierung / Bildbearbeitung im Beifahrer-Chat
             if ($replyText === '' && !$hasAudio && $rawContent !== '' && (self::isImageRequest($rawContent) || !empty($userImagePath))) {
                 $profile = self::getUserProfile($userName);
@@ -324,7 +332,7 @@ class CopilotService
             }
 
             if ($replyText === '') {
-                $replyText = self::queryAi($history, $userName, $rawContent, $audioPath);
+                $replyText = self::queryAi($history, $userName, $rawContent, $audioPath, $sender);
             }
 
             if (!$replyText) {
@@ -379,10 +387,23 @@ class CopilotService
     /**
      * Sendet den Kontext (inkl. optionaler Sprachnachricht) an die KI und holt die Antwort ab.
      */
-    protected static function queryAi($history, string $userName, string $currentMessage, ?string $audioPath = null): string
+    protected static function queryAi($history, string $userName, string $currentMessage, ?string $audioPath = null, ?User $sender = null): string
     {
         $profile = self::getUserProfile($userName);
         $systemPrompt = $profile['system_prompt'];
+
+        // Live-Wetterdaten (Open-Meteo) für Rapperswil & Uzwil bei passenden Fragen injizieren
+        $weatherContext = WeatherService::getSummaryForMessage($currentMessage);
+        if ($weatherContext !== '') {
+            $systemPrompt .= $weatherContext;
+        }
+
+        // Offene Familien-Erinnerungen des Nutzers als Kontext bereitstellen
+        $reminderContext = CopilotReminderService::getActiveRemindersContext($sender);
+        if ($reminderContext !== '') {
+            $systemPrompt .= $reminderContext;
+        }
+
         $hasAudio = !empty($audioPath) && Storage::disk('public')->exists($audioPath);
 
         // 1. Google Gemini API (unterstützt Text + native Sprachnachrichten!)
@@ -1536,7 +1557,26 @@ class CopilotService
             . "Wenn der Nutzer eine Geschichte, Gute-Nacht-Geschichte oder ein Märchen wünscht (besonders mit Bildern), strukturiere sie IMMER in sauberem Markdown mit Haupttitel (`# Titel`) und 2 bis 3 Kapiteln (`## Kapitel ...`) und bette nach jedem Kapitel eine passende, warme Kinderbuch-Illustration im Format ![Bildtitel](https://image.pollinations.ai/prompt/<ENGLISCHE_SZENENBESCHREIBUNG_URL_ENCODED>,%20warm%20cozy%20watercolor%20children%20storybook%20illustration,%20no%20text?width=1024&height=768&model=flux&nologo=true&seed=<ZUFALLSZAHL>) ein, damit sie direkt schön formatiert ausgedruckt werden kann.\n"
             . "- Bette das Bild direkt per Markdown ein und schreibe einen kurzen, herzlichen Begleittext dazu.";
 
-        $profile['system_prompt'] .= $imageRule;
+        $extraCompetencies = "\n\n- FREIZEITVORSCHLÄGE (RAUM RAPPERSWIL & UZWIL):\n"
+            . "Auf Anfrage erstellst und beschreibst du konkrete Ausflugs- und Freizeitvorschläge im Raum Rapperswil (Rapperswil-Jona / oberer Zürichsee), Uzwil (Fürstenland / Kanton St. Gallen) und naher Umgebung.\n"
+            . "- Passe Vorschläge immer an Wetter (nutze die bereitgestellten Live-Wetterdaten von Open-Meteo, falls vorhanden), Jahreszeit und die Interessen der Kinder an (Leon: Gaming/Minecraft/Roblox, Dario 14 J.: Gaming/Java/JS/Technik, Jil & Zoe: Basteln/Zeichnen/kreativ).\n"
+            . "- Jeder Vorschlag enthält: Name & Ort/Anfahrt, Indoor/Outdoor & Saison-Fit, lebendige Beschreibung, Passung für die Kinder und Praxis-Infos (geschätzte Dauer, grober Kostenrahmen, Mitnehm-Tipps).\n"
+            . "- Erfinde keine aktuellen Öffnungszeiten, Preise oder Events – weise kurz darauf hin, sie vor Abfahrt zu prüfen.\n"
+            . "\n- HAUSAUFGABEN- & LERN-COACH (ALTERSGERECHT):\n"
+            . "Erkläre Schul- und Lernthemen Schritt für Schritt, ohne einfach nur die Komplettlösung vorzugeben (z. B. Mathe/Deutsch für die Kleineren, Informatik/Physik/Englisch für Dario).\n"
+            . "Biete auf Wunsch kleine Quizze, Kontrollfragen oder Übungsaufgaben im Chat an.\n"
+            . "\n- BASTEL-, ZEICHEN- & REZEPT-PROJEKTE MIT EINKAUFSLISTE:\n"
+            . "Liefert für Jil, Zoe und gemeinsame Nachmittage konkrete DIY-/Zeichenprojekte oder einfache Back-/Kochrezepte inkl. Material-/Einkaufsliste, Zeitbedarf und klaren Schritt-für-Schritt-Anleitungen.\n"
+            . "\n- SPIELE- & CHALLENGE-GENERATOR FÜR ZU HAUSE:\n"
+            . "Wenn kein Ausflug ansteht, schlage sofort spielbare Drinnen- oder Garten-Ideen vor (z. B. Mini-Schnitzeljagd, Zeichen-Challenge, Minecraft-Bauchallenge für Leon oder kleine Java/JS-Coding-Challenge für Dario).\n"
+            . "\n- PACK- & CHECKLISTEN FÜR UNTERWEGS:\n"
+            . "Erstelle auf Wunsch zu jedem Ausflug eine kompakte Pack- und Checkliste passend zu Wetter, Dauer und Alter der Kinder.\n"
+            . "\n- REISE- & ÖV-/AUTO-PLANER (SCHWEIZ):\n"
+            . "Ergänze bei Ausflugstipps rund um Rapperswil/Uzwil auf Wunsch grobe Anfahrtshinweise (Auto vs. S-Bahn/Bus) – mit dem Hinweis, den aktuellen Fahrplan kurz in der SBB-App zu prüfen.\n"
+            . "\n- FAMILIEN-ERINNERUNGEN & MERKLISTE:\n"
+            . "Du kennst die offenen Erinnerungen des Nutzers (falls vorhanden). Hinweis bei Bedarf: Neue Einträge lassen sich direkt per 'Merk dir: ...' speichern, mit 'Meine Erinnerungen' anzeigen und mit 'Erledigt <Nr>' abhaken.";
+
+        $profile['system_prompt'] .= $imageRule . $extraCompetencies;
         return $profile;
     }
 

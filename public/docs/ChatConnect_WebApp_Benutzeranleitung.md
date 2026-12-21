@@ -598,6 +598,36 @@ In deiner Chatliste findest du deinen persönlichen **Beifahrer**. Er ist kein u
 - 🌸 **Für Zoe:** Bunte, fröhliche Mal-Ideen, Glitzer-Motive, Fantasietiere und 3D-Bastelanleitungen mit Papier und Karton.
 - 🚗 **Für Robert:** Technischer Co-Pilot auf Augenhöhe für **3D-Druck (STL/OpenSCAD/Blender)**, **Raspberry Pi**, Server-Administration und Ideen für die Enkel.
 
+### Alle Kompetenzen des Beifahrers auf einen Blick
+
+- **💬 Gesprächsgedächtnis & Sprachnachrichten:** Merkt sich den Verlauf der Unterhaltung. Du kannst ihm einfach eine **Sprachnachricht** einsprechen – er hört sie an und antwortet dir per Sprachnachricht (zum Anhören) und Text (zum Mitlesen).
+- **🎨 Bilder, Grafiken & Malvorlagen:** Erstellt auf Zuruf farbige Bilder und Schwarz-Weiß-Malvorlagen (mit Wunsch-Format und Detailgrad) und bearbeitet mitgeschickte Fotos (z. B. *Foto → Malvorlage*, *Minecraft-Stil* oder *Comic*). Siehe [Abschnitt 16](#16--bilder-grafiken--malvorlagen-im-chat-generieren).
+- **📖 Geschichten & Texte:** Schreibt Gute-Nacht-Geschichten, Bastel-/Spielanleitungen, Erklärungen und Berichte – auf Wunsch mit passenden Bildern und direkt formatiert als A4-PDF druckbar (inkl. Vorlese-Schriftgröße & Deckblatt). Siehe [Abschnitt 17](#17--1-klick-a4-druck-für-malvorlagen--kunstwerke).
+- **↪️ Weiterleiten per Zuruf:** Schickt Geschichten, Malvorlagen oder Bilder auf Wunsch direkt in deinem Namen an ein anderes Familienmitglied weiter (z. B. *„Leite die Geschichte an Jil weiter“*).
+- **🧊 OpenSCAD & 3D-Druck:** Entwickelt direkt druckbare, anpassbare OpenSCAD-Projekte (`.scad`), die per 1-Klick auf dem **Raspberry Pi** in `.stl` kompiliert und sofort im integrierten 3D-Viewer geöffnet werden können. Siehe [Abschnitt 18](#18--openscad-3d-projekte--1-klick-kompilierung-auf-dem-raspberry-pi).
+- **🌤️ Freizeit- & Ausflugsvorschläge (Raum Rapperswil & Uzwil) + Live-Wetter:** Auf Anfrage plant und beschreibt der Beifahrer konkrete Freizeitideen für die Enkelkinder in der Region **Rapperswil** (Rapperswil-Jona / oberer Zürichsee), **Uzwil** (Fürstenland / Kanton St. Gallen) sowie in der nahen Umgebung:
+  - **Automatische Live-Wetterdaten (Open-Meteo):** Der Beifahrer prüft bei Ausflugs-, Freizeit- und Wetterfragen automatisch das aktuelle Wetter sowie die 3-Tage-Vorschau für **Rapperswil-Jona** und **Uzwil** (kostenlos, ohne API-Key, 30 Min. zwischengespeichert).
+  - Abgestimmt auf **Wetter**, **Jahreszeit** (Frühling, Sommer, Herbst, Winter) und die Interessen der Kinder (**Leon**, **Dario**, **Jil & Zoe** – einzeln oder als ganze Gruppe).
+  - Jeder Vorschlag enthält **Name & Ort/Anfahrt**, **Indoor/Outdoor & Saison-Fit**, eine **anschauliche Beschreibung**, **Passung für die Kinder** sowie **Praxis-Infos** (geschätzte Dauer, grober Kostenrahmen, Mitnehm-Tipps).
+  - **Ehrlich bei aktuellen Infos:** Öffnungszeiten, Preise und Saison-Events werden nicht erfunden – bei Bedarf werden sie kurz geprüft oder mit dem Hinweis versehen, sie vor Abfahrt kurz nachzusehen.
+- **📚 Hausaufgaben- & Lern-Coach:** Erklärt Schulthemen altersgerecht Schritt für Schritt (ohne bloß fertige Lösungen vorzugeben) – z. B. Mathe/Deutsch für die Kleineren oder Informatik/Physik/Englisch für Dario (14). Auf Wunsch gibt es kleine **Quizze oder Übungsaufgaben** direkt im Chat.
+- **✂️ Bastel-, Zeichen- & Rezept-Projekte mit Einkaufsliste:** Schlägt für **Jil & Zoe** und gemeinsame Nachmittage konkrete DIY-/Zeichenprojekte oder einfache Back-/Kochrezepte vor – komplett mit Material-/Einkaufsliste, Dauer und klaren Schritt-für-Schritt-Anleitungen.
+- **🎲 Spiele- & Challenge-Generator für zu Hause:** Wenn kein Ausflug ansteht, liefert der Beifahrer sofort spielbare **Drinnen- & Garten-Ideen** (z. B. Mini-Schnitzeljagd, Zeichen-Challenge, Minecraft-Bauchallenge für Leon oder kleine Java/JS-Coding-Challenge für Dario).
+- **🎒 Pack- & Checklisten für unterwegs:** Erstellt zu jedem geplanten Ausflug eine kompakte Packliste passend zu Wetter, Dauer und Alter der Kinder.
+- **🚆 Reise- & ÖV-/Auto-Planer (CH):** Ergänzt Ausflugstipps rund um Rapperswil/Uzwil um grobe Anfahrtshinweise (**Auto vs. S-Bahn/Bus**) – mit dem Hinweis, aktuelle Verbindungen kurz in der SBB-App zu prüfen.
+- **📝 Familien-Erinnerungen & Merkliste:** Speichert wichtige Notizen und Termine direkt pro Person im Chat:
+  - *Speichern:* **„Merk dir: Leon will eine Schnauzer-Figur drucken“** oder **„Erinner mich am Freitag an den Zahnarzt“**
+  - *Anzeigen:* **„Meine Erinnerungen“** (bzw. **„Merkliste“**)
+  - *Abhaken:* **„Erledigt 1“** (Nummer aus der Liste)
+
+**Beispiel-Fragen zum Ausprobieren:**
+- 🌧️ *„Was können wir heute bei diesem Wetter in Rapperswil mit Leon und Zoe unternehmen?“*
+- ☀️ *„Gib uns 3 Sommer-Ausflugstipps rund um Uzwil inkl. Packliste und ÖV-Tipp.“*
+- 📚 *„Erklär mir Brüche addieren Schritt für Schritt und mach danach ein kurzes Quiz mit 3 Fragen.“*
+- 🍪 *„Hast du ein einfaches Backrezept für heute Nachmittag mit den Kids inkl. Einkaufsliste?“*
+- 🎲 *„Mach uns eine kleine Schnitzeljagd-Idee für drinnen bei Regen.“*
+- 📝 *„Merk dir: Dario möchte ein neues JavaScript-Mini-Spiel ausprobieren.“*
+
 ---
 
 <a id="15--rechtschreib-hilfe--zauberstab-für-kinder"></a>
